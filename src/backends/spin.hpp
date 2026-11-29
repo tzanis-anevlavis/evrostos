@@ -37,6 +37,28 @@ struct SpinOptions {
     // X is supported by the pinned NXT build and reduction settings used by check().
     // Set false to reject properties containing X during validation.
     bool allow_next = true;
+    unsigned int hash_bits = 18; // pan -wN allocates 2^N hash buckets.
+    bool verbose_replay = false;
+    bool optimize_verifier = false; // Compile the generated C verifier with -O2.
+    bool collapse_compression = false;
+    // Minimized-automaton storage (-DMA=N). Unset selects the usual state table.
+    std::optional<unsigned int> automaton_bytes;
+    // The pinned generator documents N < VECTORSZ; this build uses 1024.
+    static constexpr unsigned int max_automaton_bytes = 1023;
+    static constexpr unsigned int default_automaton_bytes = 100;
+
+    static constexpr unsigned int min_depth = 2;
+    static constexpr unsigned int max_supported_depth = 10000000;
+    static constexpr unsigned int min_hash_bits = 2;
+    // The generated full-state verifier supports this range on 32- and 64-bit hosts.
+    static constexpr unsigned int max_hash_bits = 27;
+
+    static constexpr unsigned int min_memory_megabytes = 1;
+    static constexpr unsigned int max_memory_megabytes = 65536;
+
+    std::vector<std::string> compile_arguments() const;
+    std::vector<std::string> search_arguments() const;
+    std::vector<std::string> replay_arguments() const;
 };
 
 // Evidence from one command attempt, including partial output after cancellation.
@@ -65,6 +87,8 @@ struct SpinResult {
     std::filesystem::path trail;
     // Command attempts in pipeline order, including failed or stopped commands.
     std::vector<SpinCommand> commands;
+    // Positive LTL query in the checker's syntax, available after serialization.
+    std::optional<std::string> ltl_formula;
 };
 
 struct SpinVerification {

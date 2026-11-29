@@ -23,6 +23,63 @@ own deadline, including replay. It accepts whole seconds from 1 to 86400 and
 defaults to 300 seconds (5 minutes) per bit. Backend-only builds can set
 `EVROSTOS_BUILD_CLI=OFF`.
 
+## Check one translated bit
+
+`--bit b1|b2|b3|b4` selects one of the four LTL translations of each input
+formula. The checker verifies that property on the model. For example,
+`b3` of `rG p` asks whether every admitted execution visits `p` infinitely often.
+
+```sh
+evrostos verify --backend spin --model model.pml --formula 'rG p' --bit b3
+```
+
+The console prints `b3: holds`, `b3: violated`, or `b3: inconclusive`.
+The JSON report identifies the `selected_bit` and records the native
+`ltl_formula` when serialization succeeds. Each translated formula has one
+entry in `checks`, with the usual diagnostics or replayed counterexample.
+The result describes the selected bit. Omit `--bit` to determine the
+five-valued result.
+
+A decided bit exits with 0, an unresolved bit with 1, and an input or report
+error with 2. A formula list applies the same bit to every entry. Its top-level
+status is `completed` when all bits are decided, `inconclusive` when any is
+unresolved, or `error` when an input or report error occurs.
+
+## Native checker arguments
+
+`--backend-args STAGE ARG...` configures one stage of the selected backend.
+The group ends at the next Evrostos option or the end of the command. Supply
+each native argument as a separate shell argument. Groups can appear before or
+after `--backend` and apply to every attempted bit of every formula in the run.
+
+| Backend | Stage | Supported arguments | Default |
+| --- | --- | --- | --- |
+| SPIN | `compile` | `-DMEMLIM=N` limits the generated verifier's allocator to N MiB (1–65,536). | `-DMEMLIM=256` |
+| SPIN | `compile` | `-O0` or `-O2` selects the C compiler optimization level for the generated verifier. | `-O0` |
+| SPIN | `compile` | `-DCOLLAPSE` compresses repeated state-vector components. `-DMA=N` uses a minimized automaton with a fixed encoding width (2–1023 bytes). `-DMA` and `-DMA=1` select 100 bytes. | Full-state hash table |
+| SPIN | `search` | `-mN` sets maximum search depth (2–10,000,000). `-wN` sets the initial hash table size to 2^N buckets (N from 2 to 27). | `-m100000 -w18` |
+| SPIN | `replay` | `-v` requests verbose output from the generated verifier. | Compact replay |
+| NuSMV | `check` | `-df` skips reachable-state precomputation. Full-model LTL checks and counterexample replay still run. | NuSMV default |
+| NuSMV | `check` | `-thresh N` sets the BDD conjunctive partition threshold (positive signed 32-bit integer). | `-thresh 1000` |
+
+```sh
+evrostos verify --backend spin --model train.pml --formula 'rG p => rF q' \
+  --backend-args search -m250000 -w20 --backend-args replay -v
+
+evrostos verify --backend nusmv --model model.smv --formula-list formulas.txt \
+  --backend-args check -thresh 2000 --timeout-s 300 --output report.json
+```
+
+A supplied value replaces its default. Repeating the same setting emits it once.
+Conflicting values, unsupported arguments, and invalid stages are invocation
+errors (exit 2) before verification starts. The adapter selects each translated
+property and controls the search mode and replay protocol. Both SPIN replay formats validate the witness.
+
+`--max-output-mib N` sets the combined stdout and stderr limit for each checker
+command (1–256 MiB, default 4). For SPIN this also bounds the trail read before
+replay. Increase it when a valid counterexample exceeds the default. The JSON
+report records the effective byte limit in `backend_configuration.max_output_bytes`.
+
 ## Formula lists
 
 A `.txt` list contains one formula per line. Blank lines are ignored.
@@ -41,6 +98,8 @@ A syntax error in one formula produces a diagnostic for that entry, and
 verification continues with the next one.
 
 ## Console and exit status
+
+For five-valued verification, the CLI reports the following outcomes.
 
 | Exit | Result | Example first line |
 | --- | --- | --- |
@@ -68,13 +127,22 @@ A batch report includes the absolute `formula_list` path and an ordered
 and the same result fields as a single-formula report. A malformed list produces
 a top-level diagnostic and an empty `results` array.
 
+Five-valued verification uses these result fields.
+
 | `status` | Result fields |
 | --- | --- |
 | `exact` | `value` is one of `"0000"`, `"0001"`, `"0011"`, `"0111"`, or `"1111"`. |
 | `inconclusive` | `possible_values` lists each remaining value in ascending algebraic order. |
 | `error` | `diagnostic.message` explains the problem. Formula diagnostics include the byte offset (zero-based), line and byte column (one-based). |
 
-For a verification result, `checks` lists attempted bits in execution order,
+The top-level `backend_configuration` records the pinned checker version,
+the requested stage groups in input order, and the effective native argument
+lists for the configurable stages. Effective lists include adapter defaults and
+property or script selection. They describe the configured commands even when
+a bit check skips a stage. An unavailable backend has `effective: null`. A batch
+stores this configuration once.
+
+For five-valued verification, `checks` lists attempted bits in execution order,
 starting with `b4`. Each entry records the bit, backend stage, outcome
 (`holds`, `violated`, `inconclusive`, or `execution_error`), and message.
 An incomplete or failed check with a command record includes the last command's

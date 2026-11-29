@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "output.hpp"
+#include "backend_arguments.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
@@ -15,7 +17,9 @@ namespace fs = std::filesystem;
 constexpr std::string_view usage =
     "Usage: evrostos verify --backend nusmv|spin --model FILE\n"
     "                      (--formula FORMULA | --formula-list FILE.txt|FILE.json)\n"
-    "                      [--output FILE] [--timeout-s N]\n"
+    "                      [--bit b1|b2|b3|b4] [--output FILE] [--timeout-s N] [--max-output-mib N]\n"
+    "                      [--backend-args STAGE ARG...]...\n"
+    "SPIN: compile -O0|-O2 -DCOLLAPSE -DMA[=N] -DMEMLIM=N, search -mN -wN, replay -v. NuSMV: check -thresh N, -df.\n"
     "Default report: report.json. Validated traces: counterexamples.txt.\n"
     "Default timeout: 300 seconds per bit.\n";
 
@@ -25,23 +29,51 @@ struct Options {
     std::variant<std::string, fs::path> formulas;
     fs::path output;
     std::chrono::seconds timeout;
+    evrostos::cli::BackendArguments arguments;
+    std::optional<std::size_t> selected_bit;
 };
+
+int positive_integer(const std::string& value, std::string_view option, int maximum) {
+    int number = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, number);
+    if ((parsed.ec != std::errc{}) || (parsed.ptr != end) || (number <= 0) || (number > maximum)) {
+        throw std::invalid_argument(std::string(option) + " must be an integer between 1 and "
+                                    + std::to_string(maximum));
+    }
+    return number;
+}
 
 Options parse_options(int argc, char** argv) {
     if ((argc < 2) || (std::string_view(argv[1]) != "verify")) {
         throw std::invalid_argument("expected the verify command");
     }
     std::map<std::string, std::string> values;
-    for (int i = 2; i < argc; i += 2) {
-        const std::string key(argv[i]);
+    std::vector<evrostos::cli::ArgumentGroup> groups;
+    for (int i = 2; i < argc;) {
+        const std::string key(argv[i++]);
+        if (key == "--backend-args") {
+            if ((i == argc) || std::string_view(argv[i]).starts_with("-")) {
+                throw std::invalid_argument("missing stage for --backend-args");
+            }
+            auto& group = groups.emplace_back(evrostos::cli::ArgumentGroup{argv[i++], {}});
+            while ((i < argc) && !std::string_view(argv[i]).starts_with("--")) {
+                group.arguments.emplace_back(argv[i++]);
+            }
+            if (group.arguments.empty()) {
+                throw std::invalid_argument("missing arguments for stage " + group.stage);
+            }
+            continue;
+        }
         if ((key != "--backend") && (key != "--model") && (key != "--formula")
-            && (key != "--formula-list") && (key != "--output") && (key != "--timeout-s")) {
+            && (key != "--formula-list") && (key != "--bit")
+            && (key != "--output") && (key != "--timeout-s") && (key != "--max-output-mib")) {
             throw std::invalid_argument("unknown option: " + key);
         }
-        if ((i + 1) == argc) {
+        if (i == argc) {
             throw std::invalid_argument("missing value for " + key);
         }
-        if (!values.emplace(key, argv[i + 1]).second) {
+        if (!values.emplace(key, argv[i++]).second) {
             throw std::invalid_argument("duplicate option: " + key);
         }
     }
@@ -54,18 +86,14 @@ Options parse_options(int argc, char** argv) {
         throw std::invalid_argument("supply exactly one of --formula and --formula-list");
     }
     const auto& backend = values.at("--backend");
-    if ((backend != "nusmv") && (backend != "spin")) {
-        throw std::invalid_argument("expected --backend nusmv or spin");
-    }
-    int seconds = 300;
-    if (values.contains("--timeout-s")) {
-        const auto& value = values.at("--timeout-s");
-        const auto end = value.data() + value.size();
-        const auto parsed = std::from_chars(value.data(), end, seconds);
-        if ((parsed.ec != std::errc{}) || (parsed.ptr != end)
-            || (seconds <= 0) || (seconds > 86400)) {
-            throw std::invalid_argument("--timeout-s must be an integer between 1 and 86400");
-        }
+    auto arguments = evrostos::cli::parse_backend_arguments(backend, std::move(groups));
+    const int seconds = values.contains("--timeout-s")
+        ? positive_integer(values.at("--timeout-s"), "--timeout-s", 86400) : 300;
+    if (values.contains("--max-output-mib")) {
+        const int mib = positive_integer(values.at("--max-output-mib"), "--max-output-mib", 256);
+        std::visit([mib](auto& options) {
+            options.max_output_bytes = static_cast<std::size_t>(mib) * 1024 * 1024;
+        }, arguments.options);
     }
     std::variant<std::string, fs::path> formulas;
     if (values.contains("--formula-list")) {
@@ -73,9 +101,18 @@ Options parse_options(int argc, char** argv) {
     } else {
         formulas = values.at("--formula");
     }
+    std::optional<std::size_t> selected_bit;
+    if (values.contains("--bit")) {
+        const auto& names = evrostos::cli::bit_names;
+        const auto bit = std::find(names.begin(), names.end(), values.at("--bit"));
+        if (bit == names.end()) {
+            throw std::invalid_argument("--bit must be b1, b2, b3, or b4");
+        }
+        selected_bit = static_cast<std::size_t>(bit - names.begin());
+    }
     return {backend, values.at("--model"), std::move(formulas),
             values.contains("--output") ? values.at("--output") : "report.json",
-            std::chrono::seconds(seconds)};
+            std::chrono::seconds(seconds), std::move(arguments), selected_bit};
 }
 
 // Keep generated checker files private. Staging the JSON in the same directory
@@ -111,11 +148,19 @@ int run(const Options& options) {
     if (list != nullptr) {
         const auto list_path = fs::absolute(*list);
         evrostos::cli::validate_output(output, list_path);
-        report = evrostos::cli::verify_list(options.backend, model, list_path, workspace.path, options.timeout);
+        report = evrostos::cli::verify_list(options.backend, model, list_path, workspace.path, options.timeout,
+                                           options.arguments, options.selected_bit);
     } else {
-        const evrostos::cli::ReportInput input{options.backend, model, std::get<std::string>(options.formulas)};
+        const evrostos::cli::ReportInput input{options.backend, model, std::get<std::string>(options.formulas),
+                                                std::nullopt, options.arguments.metadata(), options.selected_bit};
         try {
-            report = evrostos::cli::verify(input, workspace.path, options.timeout);
+            if (!fs::is_regular_file(model)) {
+                report = evrostos::cli::error_report(input, "model is not a regular file: " + model.string());
+            } else {
+                auto verify = evrostos::cli::make_verifier(options.backend, model, workspace.path,
+                                                          options.timeout, options.arguments);
+                report = verify(input);
+            }
         } catch (const std::runtime_error& error) {
             report = evrostos::cli::error_report(input, error.what());
         }

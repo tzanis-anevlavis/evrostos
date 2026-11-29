@@ -46,6 +46,27 @@ TEST(NuSmvProtocol, SeparatesTruthFromVacuity) {
     EXPECT_FALSE(evrostos::backends::detail::inspect_nusmv(protocol(false, true)).has_value());
 }
 
+// A later bit receives its own verdict and replay, using facts established on
+// the same source snapshot. Mixing the two transcript formats is an error.
+TEST(NuSmvProtocol, ValidatesPropertyAgainstPreviouslyCheckedModel) {
+    using evrostos::backends::detail::inspect_nusmv;
+    using evrostos::backends::detail::NuSmvModelFacts;
+    const NuSmvModelFacts model{.has_admissible_executions = true, .transition_relation_total = false};
+    const auto full = protocol(false);
+    const auto property = full.substr(full.find("EVROSTOS_PROPERTY"));
+    const auto result = inspect_nusmv(property, model);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->holds);
+    EXPECT_TRUE(result->has_admissible_executions);
+    EXPECT_FALSE(result->transition_relation_total);
+    EXPECT_FALSE(inspect_nusmv(property).has_value());
+    EXPECT_FALSE(inspect_nusmv(full, model).has_value());
+    EXPECT_FALSE(inspect_nusmv(property, NuSmvModelFacts{false, false}).has_value());
+    auto incomplete = property;
+    incomplete.erase(incomplete.find("Trace 1 execution completed successfully."), 1);
+    EXPECT_FALSE(inspect_nusmv(incomplete, model).has_value());
+}
+
 // A process exit alone cannot compensate for a missing section, verdict, trace,
 // loop marker, or replay result. Each deletion invalidates the completed protocol.
 TEST(NuSmvProtocol, RejectsMissingEvidence) {

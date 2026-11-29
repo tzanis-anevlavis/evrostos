@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "detail/nusmv_result.hpp"
 #include "serialization.hpp"
 #include "evrostos.hpp"
 
@@ -25,6 +26,11 @@ struct NuSmvOptions {
     std::size_t max_output_bytes = 4 * 1024 * 1024;
     std::size_t max_model_bytes = 4 * 1024 * 1024;
     SerializationLimits serialization_limits;
+    int partition_threshold = 1000; // NuSMV's default for conjunctive partitioning.
+    // Skip reachable-state precomputation during full-model BDD checks (-df).
+    bool disable_reachable_states = false;
+
+    std::vector<std::string> check_arguments() const;
 };
 
 // Each process attempt retains its arguments and bounded diagnostic streams.
@@ -54,6 +60,8 @@ struct NuSmvResult {
     // Text of the selected property's counterexample, after native BDD replay.
     std::filesystem::path counterexample;
     std::vector<NuSmvCommand> commands;
+    // Positive LTL query in the checker's syntax, available after serialization.
+    std::optional<std::string> ltl_formula;
 };
 
 struct NuSmvVerification {
@@ -63,6 +71,21 @@ struct NuSmvVerification {
 };
 
 using NuSmvVerificationResult = std::variant<NuSmvVerification, Diagnostic>;
+
+// A sequential session for formulas over one model. The first valid query
+// takes a source snapshot. Later queries reuse its verified model facts.
+class NuSmvModelSession {
+public:
+    NuSmvModelSession(NuSmvOptions options, std::filesystem::path model);
+    [[nodiscard]] NuSmvResult check(const SharedPtrLtlNode& property);
+    [[nodiscard]] NuSmvVerificationResult verify(std::string_view formula,
+                                                 const TranslationLimits& limits = {});
+private:
+    NuSmvOptions options_;
+    std::filesystem::path model_;
+    std::optional<std::string> source_;
+    std::optional<detail::NuSmvModelFacts> facts_;
+};
 
 // Universal LTL checking over the model's fair infinite executions. Deadlocks
 // are not extended by stuttering. Models and executables must be trusted.

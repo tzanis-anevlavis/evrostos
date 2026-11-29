@@ -19,6 +19,11 @@ SearchFinding inspect_search(std::string_view output, std::string_view error) {
     if (!error.empty() && (error != "warning: only one claim defined, -N ignored\n")) {
         return SearchFinding::error;
     }
+    // With an undersized encoding SPIN aborts and can write a trail with one
+    // reported error, even before storing the first state.
+    if (contains(output, "pan: error, MA too small, recompile pan.c")) {
+        return SearchFinding::incomplete;
+    }
     if (contains(output, "max search depth too small")
         || contains(output, "reached -DMEMLIM bound")
         || contains(output, "out of memory")) {
@@ -59,11 +64,14 @@ SearchFinding inspect_search(std::string_view output, std::string_view error) {
     }
     // Unknown verifier diagnostics cannot establish completion. A successful
     // run may report timing and the explicitly selected property name.
+    // pan can grow a small initial hash table during an exhaustive search.
+    static const std::regex resized(R"(pan: resizing hashtable to -w[0-9]+\.\.  done)");
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
         if (line.starts_with("pan:") && !line.starts_with("pan: elapsed time ")
-            && !line.starts_with("pan: rate ") && (line != "pan: ltl formula evrostos_property")) {
+            && !line.starts_with("pan: rate ") && (line != "pan: ltl formula evrostos_property")
+            && !std::regex_match(line, resized)) {
             return SearchFinding::error;
         }
         if (line.starts_with("error:") || line.starts_with("warning:")

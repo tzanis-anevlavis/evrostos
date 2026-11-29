@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "report.hpp"
+#include "backend_arguments.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -69,8 +70,13 @@ std::vector<std::string> read_formulas(const fs::path& list) {
 } // namespace
 
 Report verify_list(const std::string& backend, const fs::path& model, const fs::path& list,
-                   const fs::path& workspace, std::chrono::seconds timeout) {
+                   const fs::path& workspace, std::chrono::seconds timeout, const BackendArguments& arguments,
+                   std::optional<std::size_t> selected_bit) {
     nlohmann::ordered_json fields{{"backend", backend}, {"model", model.string()}, {"formula_list", list.string()}};
+    fields["backend_configuration"] = arguments.metadata();
+    if (selected_bit.has_value()) {
+        fields["selected_bit"] = bit_names.at(*selected_bit);
+    }
     auto results = nlohmann::ordered_json::array();
     Report batch{};
     try {
@@ -81,12 +87,13 @@ Report verify_list(const std::string& backend, const fs::path& model, const fs::
         // A SPIN run can generate a verifier for each bit. Release its files
         // after capturing the evidence for the current formula.
         const auto item_workspace = workspace / "formula";
+        auto verify = make_verifier(backend, model, item_workspace, timeout, arguments);
         for (std::size_t i = 0; i < formulas.size(); ++i) {
-            const ReportInput input{backend, model, formulas[i], i + 1};
+            const ReportInput input{backend, model, formulas[i], i + 1, nullptr, selected_bit};
             Report item;
             try {
                 fs::create_directory(item_workspace);
-                item = verify(input, item_workspace, timeout);
+                item = verify(input);
             } catch (const std::runtime_error& error) {
                 item = error_report(input, error.what());
             }
@@ -95,6 +102,7 @@ Report verify_list(const std::string& backend, const fs::path& model, const fs::
             auto record = nlohmann::ordered_json::parse(item.json);
             record.erase("backend");
             record.erase("model");
+            record.erase("selected_bit");
             results.push_back(std::move(record));
             if (i > 0) {
                 batch.console += '\n';
@@ -124,7 +132,7 @@ Report verify_list(const std::string& backend, const fs::path& model, const fs::
     } else if (batch.exit_code == 1) {
         fields["status"] = "inconclusive";
     } else {
-        fields["status"] = "exact";
+        fields["status"] = selected_bit.has_value() ? "completed" : "exact";
     }
     fields["results"] = std::move(results);
     batch.json = fields.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);

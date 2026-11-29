@@ -95,9 +95,15 @@ The execution stages are:
 
 1. Check the SPIN version and preprocess the model/property.
 2. Generate `pan.c` with `spin -P/bin/cat -o3 -a model.pml`.
-3. Compile with `-O0 -DNOREDUCE -DMEMLIM=<limit>`.
-4. Run `pan -a -N evrostos_property -m<depth> -w18`.
-5. Replay a reported error with `pan -r -v -N evrostos_property`.
+3. Compile with `-O0 -DNOREDUCE -DMEMLIM=<limit>` by default. Set
+   `optimize_verifier` for `-O2`, `collapse_compression` for `-DCOLLAPSE`,
+   or `automaton_bytes` for `-DMA=N`. All configurations retain `-DNOREDUCE`.
+   Both compression modes store states losslessly. An undersized automaton
+   width stops the search and yields an inconclusive bit.
+4. Run `pan -a -N evrostos_property -m<depth> -w<hash_bits>`.
+5. Replay a reported error with `pan -r -N evrostos_property`. Setting
+   `verbose_replay` adds `-v`. Compact replay records model transitions, the
+   selected claim, cycle markers, and the final step.
 
 Caller paths are passed as process arguments. SPIN's internal preprocessing
 command contains only the fixed `/bin/cat` command and fixed filenames. Children
@@ -137,7 +143,7 @@ zero is the selected claim. Acceptance-cycle counterexamples require cycle
 markers in the trail and replay. A counterexample can establish `violated` after
 a depth warning; a zero-error incomplete search cannot establish `holds`.
 
-Defaults are a shared 60-second subprocess deadline, depth 100,000, verifier
+Defaults are a shared 60-second subprocess deadline, depth 100,000, initial hash table exponent 18, verifier
 memory limit 256 MiB, combined stdout/stderr limit 4 MiB per command, model-input
 limit 4 MiB, trail-read limit 4 MiB, and the serializer's 1 MiB formula limit.
 The trail-read limit uses `max_output_bytes`. Depth counts verifier transitions,

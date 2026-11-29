@@ -51,11 +51,15 @@ if (const auto* run = std::get_if<evrostos::backends::NuSmvVerification>(&result
 `verify` translates once and delegates bit ordering and early termination to
 the [core scheduler](verification.md). Translation errors return a `Diagnostic`
 before model access. `check(model, property)` accepts a single LTL root.
-Keep the model fixed across a verification call. Each attempted bit receives
-its own limits and private workspace.
+Each verification reads one source snapshot. Later bits reuse totality and fair-execution
+results from a completed check on that snapshot. Each attempted bit receives its
+own limits, workspace, and LTL query. For a list, the CLI binds a
+`NuSmvModelSession` to the model and reuses that snapshot across formulas in input order.
 
 The adapter copies a self-contained SMV source file into the workspace and
-runs NuSMV with initialization files disabled. NuSMV builds the model, checks
+runs NuSMV with initialization files disabled. Dynamic BDD variable reordering
+is enabled before model construction. `partition_threshold` sets the native
+`-thresh` argument for the checking process and defaults to 1000. NuSMV builds the model, checks
 transition totality, then evaluates the supplied formula in the context of
 `main`. Formula atoms name Boolean model symbols or Boolean `DEFINE`s.
 Existing model properties are parsed but only explicit queries are checked.

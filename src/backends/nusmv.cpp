@@ -105,7 +105,7 @@ void validate_options(const NuSmvOptions& options, const std::filesystem::path& 
         return (bytes > 0) && (bytes <= (256 * 1024 * 1024));
     };
     if ((options.timeout.count() <= 0) || (options.timeout > std::chrono::hours(24))
-        || !valid_byte_limit(options.max_model_bytes) || !valid_byte_limit(options.max_output_bytes)) {
+        || (options.partition_threshold < 1) || !valid_byte_limit(options.max_model_bytes) || !valid_byte_limit(options.max_output_bytes)) {
         throw InputError("invalid NuSMV resource limits");
     }
     if (!std::filesystem::is_directory(options.workspace_parent)) {
@@ -120,16 +120,20 @@ constexpr auto max_query_formula_bytes = 65536 - 1 - query_prefix.size() - query
 
 // The serializer's alphabet fits in a quoted command argument. Fixed filenames
 // address the model copy and scripts in this call's private workspace.
-std::string checking_script(const std::string& formula) {
-    return "set on_failure_script_quits\n"
+std::string checking_script(const std::string& formula, bool check_model) {
+    std::string script = "set on_failure_script_quits\n"
+        // Reorder BDD variables as the transition relation and LTL tableau grow.
+        "set dynamic_reorder\n"
         "read_model -i model.smv\n"
-        "go\n"
-        "echo EVROSTOS_MODEL\n"
-        "check_fsm\n"
-        "echo EVROSTOS_EXECUTIONS\n"
-        "set counter_examples 0\n"
-        "check_ltlspec -p \"FALSE\"\n"
-        "echo EVROSTOS_PROPERTY\n"
+        "go\n";
+    if (check_model) {
+        script += "echo EVROSTOS_MODEL\n"
+            "check_fsm\n"
+            "echo EVROSTOS_EXECUTIONS\n"
+            "set counter_examples 0\n"
+            "check_ltlspec -p \"FALSE\"\n";
+    }
+    return script + "echo EVROSTOS_PROPERTY\n"
         "set counter_examples 1\n"
         + std::string(query_prefix) + formula + std::string(query_suffix) +
         "echo EVROSTOS_REPLAY\n"
@@ -140,56 +144,54 @@ std::string checking_script(const std::string& formula) {
 
 } // namespace
 
-NuSmvBackend::NuSmvBackend(NuSmvOptions options) : options_(std::move(options)) {}
-
-NuSmvVerificationResult NuSmvBackend::verify(const std::filesystem::path& model,
-                                             std::string_view formula,
-                                             const TranslationLimits& limits) const {
-    NuSmvVerification result;
-    // The core owns ordering and bounds; the adapter retains the actual evidence
-    // without manufacturing results for bits resolved by inference.
-    const auto verified = Evrostos{}.verify(formula,
-        [&](std::size_t bit, const SharedPtrLtlNode& property) {
-            result.checks[bit] = check(model, property);
-            return result.checks[bit]->outcome;
-        }, limits);
-    if (const auto* error = std::get_if<Diagnostic>(&verified)) {
-        return *error;
+std::vector<std::string> NuSmvOptions::check_arguments() const {
+    std::vector<std::string> arguments{"-s", "-thresh", std::to_string(partition_threshold)};
+    if (disable_reachable_states) {
+        arguments.emplace_back("-df");
     }
-    result.summary = std::get<Verification>(verified);
-    return result;
+    arguments.insert(arguments.end(), {"-source", "check.commands"});
+    return arguments;
 }
 
-NuSmvResult NuSmvBackend::check(const std::filesystem::path& model,
-                                const SharedPtrLtlNode& property) const {
+NuSmvBackend::NuSmvBackend(NuSmvOptions options) : options_(std::move(options)) {}
+
+NuSmvModelSession::NuSmvModelSession(NuSmvOptions options, std::filesystem::path model)
+    : options_(std::move(options)), model_(std::move(model)) {}
+
+NuSmvResult NuSmvModelSession::check(const SharedPtrLtlNode& property) {
     NuSmvResult result;
     try {
-        validate_options(options_, model);
+        validate_options(options_, model_);
         const auto deadline = std::chrono::steady_clock::now() + options_.timeout;
         const SerializationLimits limits{
             std::min(options_.serialization_limits.max_output_bytes, max_query_formula_bytes)};
-        const auto serialized = serialize_nusmv(property, limits);
+        auto serialized = serialize_nusmv(property, limits);
         if (const auto* error = std::get_if<SerializationDiagnostic>(&serialized)) {
             result.outcome = CheckOutcome::execution_error;
             result.message = error->message;
             return result;
         }
-        const auto source = read_model(model, options_.max_model_bytes);
-        validate_compassion(source);
+        result.ltl_formula = std::get<std::string>(std::move(serialized));
+        if (!source_.has_value()) {
+            auto source = read_model(model_, options_.max_model_bytes);
+            validate_compassion(source);
+            source_ = std::move(source);
+        }
         auto workspace = (options_.workspace_parent / "evrostos-nusmv-XXXXXX").string();
         if (::mkdtemp(workspace.data()) == nullptr) {
             throw InputError("cannot create workspace: " + std::string(std::strerror(errno)));
         }
         result.workspace = workspace;
-        write_file(result.workspace / "model.smv", source);
+        write_file(result.workspace / "model.smv", *source_);
         write_file(result.workspace / "version.commands", "quit\n");
-        write_file(result.workspace / "check.commands", checking_script(std::get<std::string>(serialized)));
+        write_file(result.workspace / "check.commands",
+            checking_script(*result.ltl_formula, !facts_.has_value()));
 
         // Every command uses the same deadline. Cancellation retains diagnostic
         // prefixes but cannot establish a truth value from incomplete output.
-        const auto execute = [&](NuSmvStage stage, const std::string& script) {
+        const auto execute = [&](NuSmvStage stage, std::vector<std::string> arguments) {
             result.stage = stage;
-            std::vector<std::string> arguments{options_.executable.string(), "-s", "-source", script};
+            arguments.insert(arguments.begin(), options_.executable.string());
             auto execution = detail::run_process(arguments, result.workspace, deadline,
                                                   options_.max_output_bytes);
             const auto status = execution.status;
@@ -214,7 +216,7 @@ NuSmvResult NuSmvBackend::check(const std::filesystem::path& model,
             }
             return true;
         };
-        if (!execute(NuSmvStage::version, "version.commands")) {
+        if (!execute(NuSmvStage::version, {"-s", "-source", "version.commands"})) {
             return result;
         }
         if (!detail::supported_nusmv_version(result.commands.back().standard_output)) {
@@ -222,15 +224,18 @@ NuSmvResult NuSmvBackend::check(const std::filesystem::path& model,
             result.message = "unsupported NuSMV version; use the pinned evrostos_nusmv_tool build";
             return result;
         }
-        if (!execute(NuSmvStage::checking, "check.commands")) {
+        if (!execute(NuSmvStage::checking, options_.check_arguments())) {
             return result;
         }
-        const auto finding = detail::inspect_nusmv(result.commands.back().standard_output);
+        const auto finding = detail::inspect_nusmv(result.commands.back().standard_output, facts_);
         if (!finding.has_value()) {
             result.outcome = CheckOutcome::execution_error;
             result.message = "unrecognized or inconsistent NuSMV evidence";
             return result;
         }
+        facts_ = detail::NuSmvModelFacts{
+            .has_admissible_executions = finding->has_admissible_executions,
+            .transition_relation_total = finding->transition_relation_total};
         result.has_admissible_executions = finding->has_admissible_executions;
         result.transition_relation_total = finding->transition_relation_total;
         if (!finding->holds) {
@@ -253,6 +258,33 @@ NuSmvResult NuSmvBackend::check(const std::filesystem::path& model,
         result.outcome = CheckOutcome::execution_error;
         result.message = error.what();
     }
+    return result;
+}
+
+NuSmvResult NuSmvBackend::check(const std::filesystem::path& model,
+                                const SharedPtrLtlNode& property) const {
+    return NuSmvModelSession(options_, model).check(property);
+}
+
+NuSmvVerificationResult NuSmvBackend::verify(const std::filesystem::path& model,
+                                             std::string_view formula,
+                                             const TranslationLimits& limits) const {
+    return NuSmvModelSession(options_, model).verify(formula, limits);
+}
+
+NuSmvVerificationResult NuSmvModelSession::verify(std::string_view formula, const TranslationLimits& limits) {
+    NuSmvVerification result;
+    // The core owns ordering and bounds; the adapter retains the actual evidence
+    // without manufacturing results for bits resolved by inference.
+    const auto verified = Evrostos{}.verify(formula,
+        [&](std::size_t bit, const SharedPtrLtlNode& property) {
+            result.checks[bit] = check(property);
+            return result.checks[bit]->outcome;
+        }, limits);
+    if (const auto* error = std::get_if<Diagnostic>(&verified)) {
+        return *error;
+    }
+    result.summary = std::get<Verification>(verified);
     return result;
 }
 

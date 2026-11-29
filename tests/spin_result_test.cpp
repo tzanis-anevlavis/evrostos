@@ -66,6 +66,14 @@ TEST(SpinOutput, UnknownDiagnosticsAreErrors) {
         evrostos::backends::detail::SearchFinding::holds);
 }
 
+// A completed resize changes the hash table allocation during full-state search.
+TEST(SpinOutput, RecognizesOnlyCompletedHashTableResizes) {
+    EXPECT_EQ(evrostos::backends::detail::inspect_search("pan: resizing hashtable to -w20..  done\n" + summary(), ""),
+              evrostos::backends::detail::SearchFinding::holds);
+    EXPECT_EQ(evrostos::backends::detail::inspect_search("pan: resizing hashtable to -w20.. \n" + summary(), ""),
+              evrostos::backends::detail::SearchFinding::error);
+}
+
 // A claim assertion requires process zero at the final trail step and a replay
 // reaching that step. Model-process assertions and malformed evidence fail validation.
 TEST(SpinOutput, AssertionRequiresAReplayedClaimTransition) {
