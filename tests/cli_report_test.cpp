@@ -28,6 +28,23 @@ TEST(CliReport, TimeoutAndViolationPreserveBothKindsOfEvidence) {
     EXPECT_EQ(fields.at("checks").size(), 2U);
 }
 
+// A serialization error leaves the selected bit unresolved before any native query exists.
+TEST(CliReport, SelectedBitRetainsValidationFailure) {
+    evrostos::cli::ReportInput input{"spin", "model.pml", "skip"};
+    input.selected_bit = 2;
+    const evrostos::cli::BitCheck check{"b3", evrostos::backends::CheckOutcome::execution_error,
+                                        "validation", "reserved identifier", {}, {}};
+    const auto report = evrostos::cli::selected_bit_report(input, check, std::nullopt);
+    const auto fields = nlohmann::json::parse(report.json);
+    EXPECT_EQ(report.exit_code, 1);
+    EXPECT_EQ(fields.at("selected_bit"), "b3");
+    EXPECT_EQ(fields.at("status"), "inconclusive");
+    EXPECT_FALSE(fields.contains("ltl_formula"));
+    ASSERT_EQ(fields.at("checks").size(), 1U);
+    EXPECT_EQ(fields.at("checks").at(0).at("outcome"), "execution_error");
+    EXPECT_EQ(report.console, "b3: inconclusive\nb3 (validation): reserved identifier");
+}
+
 // A proof for b1 resolves the value after an earlier failed check.
 TEST(CliReport, ExactResultRetainsEarlierDiagnostic) {
     evrostos::Verification summary;

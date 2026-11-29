@@ -67,19 +67,23 @@ struct TranscriptSections {
     std::string_view replay;
 };
 
-std::optional<TranscriptSections> split_transcript(std::string_view output) {
+std::optional<TranscriptSections> split_transcript(std::string_view output, bool check_model) {
     constexpr std::array markers{
         "EVROSTOS_MODEL \n", "EVROSTOS_EXECUTIONS \n", "EVROSTOS_PROPERTY \n",
         "EVROSTOS_REPLAY \n", "EVROSTOS_DONE \n"};
     std::array<std::size_t, markers.size()> positions{};
     // Markers must occur once, on their own lines, and in pipeline order.
-    for (std::size_t i = 0; i < markers.size(); ++i) {
+    const std::size_t first = check_model ? 0 : 2;
+    if (!check_model && (contains(output, markers[0]) || contains(output, markers[1]))) {
+        return std::nullopt;
+    }
+    for (std::size_t i = first; i < markers.size(); ++i) {
         const std::string_view marker = markers[i];
         const auto position = output.find(marker);
         if ((position == std::string_view::npos)
             || ((position != 0) && (output[position - 1] != '\n'))
             || (output.find(marker, position + marker.size()) != std::string_view::npos)
-            || ((i != 0) && (position <= positions[i - 1]))) {
+            || ((i != first) && (position <= positions[i - 1]))) {
             return std::nullopt;
         }
         positions[i] = position;
@@ -88,7 +92,8 @@ std::optional<TranscriptSections> split_transcript(std::string_view output) {
         const auto start = positions[i] + std::string_view(markers[i]).size();
         return output.substr(start, positions[i + 1] - start);
     };
-    return TranscriptSections{.model = section(0), .executions = section(1),
+    return TranscriptSections{.model = check_model ? section(0) : std::string_view{},
+                              .executions = check_model ? section(1) : std::string_view{},
                               .property = section(2), .replay = section(3)};
 }
 
@@ -99,29 +104,36 @@ bool supported_nusmv_version(std::string_view output) {
         || output.starts_with("*** This is NuSMV 2.7.1\n");
 }
 
-std::optional<NuSmvFinding> inspect_nusmv(std::string_view output) {
-    const auto sections = split_transcript(output);
+std::optional<NuSmvFinding> inspect_nusmv(std::string_view output,
+                                         std::optional<NuSmvModelFacts> prior_model) {
+    const auto sections = split_transcript(output, !prior_model.has_value());
     if (!sections.has_value()) {
         return std::nullopt;
     }
-    const auto total = transition_relation_total(sections->model);
-    // The probe checks FALSE over all admissible executions. A true verdict
-    // means the execution set is empty.
-    const auto execution_set_empty = verdict(sections->executions);
+    if (!prior_model.has_value()) {
+        const auto total = transition_relation_total(sections->model);
+        // FALSE holds universally exactly when there is no admissible execution.
+        const auto empty = verdict(sections->executions);
+        if (!total.has_value() || !empty.has_value()) {
+            return std::nullopt;
+        }
+        prior_model = NuSmvModelFacts{.has_admissible_executions = !*empty,
+                                      .transition_relation_total = *total};
+    }
     const auto holds = verdict(sections->property);
-    if (!total.has_value() || !execution_set_empty.has_value() || !holds.has_value()) {
+    if (!holds.has_value()) {
         return std::nullopt;
     }
     if (*holds && (contains(sections->property, counterexample_header)
                    || contains(sections->replay, replay_completed))) {
         return std::nullopt;
     }
-    if (!*holds && (*execution_set_empty
+    if (!*holds && (!prior_model->has_admissible_executions
                     || !has_replayed_counterexample(sections->property, sections->replay))) {
         return std::nullopt;
     }
-    return NuSmvFinding{.holds = *holds, .has_admissible_executions = !*execution_set_empty,
-                        .transition_relation_total = *total,
+    return NuSmvFinding{.holds = *holds, .has_admissible_executions = prior_model->has_admissible_executions,
+                        .transition_relation_total = prior_model->transition_relation_total,
                         .counterexample = *holds ? std::string_view{} : sections->property};
 }
 

@@ -155,8 +155,12 @@ void validate_options(const SpinOptions& options, const std::filesystem::path& m
     // Bound deadline arithmetic, generated numeric flags, and captured inputs
     // before creating artifacts or launching tools.
     if ((options.timeout.count() <= 0) || (options.timeout > std::chrono::hours(24))
-        || (options.max_depth < 2) || (options.max_depth > 10000000)
-        || (options.memory_megabytes == 0) || (options.memory_megabytes > 65536)
+        || (options.max_depth < SpinOptions::min_depth) || (options.max_depth > SpinOptions::max_supported_depth)
+        || (options.hash_bits < SpinOptions::min_hash_bits) || (options.hash_bits > SpinOptions::max_hash_bits)
+        || (options.automaton_bytes.has_value() && ((*options.automaton_bytes < 2)
+            || (*options.automaton_bytes > SpinOptions::max_automaton_bytes)))
+        || (options.memory_megabytes < SpinOptions::min_memory_megabytes)
+        || (options.memory_megabytes > SpinOptions::max_memory_megabytes)
         || (options.max_output_bytes == 0) || (options.max_model_bytes == 0)
         || (options.max_model_bytes > (256 * 1024 * 1024))
         || (options.max_output_bytes > (256 * 1024 * 1024))) {
@@ -168,6 +172,32 @@ void validate_options(const SpinOptions& options, const std::filesystem::path& m
 }
 
 } // namespace
+
+std::vector<std::string> SpinOptions::compile_arguments() const {
+    std::vector<std::string> arguments{optimize_verifier ? "-O2" : "-O0", "-DNOREDUCE",
+                                       "-DMEMLIM=" + std::to_string(memory_megabytes)};
+    if (collapse_compression) {
+        arguments.emplace_back("-DCOLLAPSE");
+    }
+    if (automaton_bytes.has_value()) {
+        arguments.emplace_back("-DMA=" + std::to_string(*automaton_bytes));
+    }
+    arguments.insert(arguments.end(), {"-o", "pan", "pan.c"});
+    return arguments;
+}
+
+std::vector<std::string> SpinOptions::search_arguments() const {
+    return {"-a", "-N", std::string(property_name), "-m" + std::to_string(max_depth),
+            "-w" + std::to_string(hash_bits)};
+}
+
+std::vector<std::string> SpinOptions::replay_arguments() const {
+    std::vector<std::string> arguments{"-r", "-N", std::string(property_name)};
+    if (verbose_replay) {
+        arguments.emplace_back("-v");
+    }
+    return arguments;
+}
 
 SpinBackend::SpinBackend(SpinOptions options) : options_(std::move(options)) {}
 
@@ -196,17 +226,18 @@ SpinResult SpinBackend::check(const std::filesystem::path& model,
         // Reject invalid paths, limits, and formulas before creating a workspace.
         validate_options(options_, model);
         const auto deadline = std::chrono::steady_clock::now() + options_.timeout;
-        const auto serialized = serialize_spin(property, {.allow_next = options_.allow_next},
+        auto serialized = serialize_spin(property, {.allow_next = options_.allow_next},
                                                 options_.serialization_limits);
         if (const auto* error = std::get_if<SerializationDiagnostic>(&serialized)) {
             result.outcome = CheckOutcome::execution_error;
             result.message = error->message;
             return result;
         }
+        result.ltl_formula = std::get<std::string>(std::move(serialized));
         // Append a positive property to a copy of the model. SPIN's inline-LTL
         // translation supplies the negation needed for counterexample search.
         auto source = read_file(model, options_.max_model_bytes);
-        source += "\nltl " + std::string(property_name) + " { " + std::get<std::string>(serialized) + " }\n";
+        source += "\nltl " + std::string(property_name) + " { " + *result.ltl_formula + " }\n";
         // Unique per-call paths keep fixed SPIN filenames separate across runs.
         auto workspace = (options_.workspace_parent / "evrostos-spin-XXXXXX").string();
         if (::mkdtemp(workspace.data()) == nullptr) {
@@ -275,17 +306,17 @@ SpinResult SpinBackend::check(const std::filesystem::path& model,
         }
         // Preserve full-state verification and support step-sensitive formulas.
         // MEMLIM constrains the generated verifier's own allocations.
-        if (!execute(SpinStage::compilation,
-                {options_.c_compiler.string(), "-O0", "-DNOREDUCE",
-                 "-DMEMLIM=" + std::to_string(options_.memory_megabytes), "-o", "pan", "pan.c"}).has_value()) {
+        auto compile_args = options_.compile_arguments();
+        compile_args.insert(compile_args.begin(), options_.c_compiler.string());
+        if (!execute(SpinStage::compilation, std::move(compile_args)).has_value()) {
             return result;
         }
         const auto verifier = (result.workspace / "pan").string();
         // Select the appended property explicitly. Acceptance cycles are enabled;
-        // omitting -f leaves weak fairness disabled, and -w18 sizes the hash table.
-        const auto search = execute(SpinStage::search,
-            {verifier, "-a", "-N", std::string(property_name),
-             "-m" + std::to_string(options_.max_depth), "-w18"});
+        // omitting -f leaves weak fairness disabled.
+        auto search_args = options_.search_arguments();
+        search_args.insert(search_args.begin(), verifier);
+        const auto search = execute(SpinStage::search, std::move(search_args));
         if (!search.has_value()) {
             return result;
         }
@@ -312,8 +343,9 @@ SpinResult SpinBackend::check(const std::filesystem::path& model,
                 return result;
             }
             const auto trail = read_file(result.trail, options_.max_output_bytes);
-            const auto replay = execute(SpinStage::replay,
-                {verifier, "-r", "-v", "-N", std::string(property_name)});
+            auto replay_args = options_.replay_arguments();
+            replay_args.insert(replay_args.begin(), verifier);
+            const auto replay = execute(SpinStage::replay, std::move(replay_args));
             if (!replay.has_value()) {
                 return result;
             }

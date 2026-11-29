@@ -20,7 +20,8 @@ The C++ command checks one or more rLTL formulas on a model and writes the
 results to the console and a JSON report. For example,
 `evrostos verify --backend nusmv --model model.smv --formula 'rG p'` writes
 `report.json`. Use `--formula-list formulas.txt` for one formula per line,
-or `--formula-list formulas.json` for a JSON array of strings. An exact value below `1111` includes
+or `--formula-list formulas.json` for a JSON array of strings. Add `--bit b3`
+to check only the third LTL translation of each formula. An exact value below `1111` includes
 the validated counterexample for the violated bit. Open `counterexamples.txt`
 beside the report to read the trace with its original line breaks. See the
 [build, usage, and report format](docs/verify.md).

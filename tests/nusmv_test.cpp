@@ -191,6 +191,42 @@ TEST_F(NuSmv, RecoversAllRobustValuesAndEvidence) {
     }
 }
 
+// Only the first successful bit checks the transition system and its fair
+// executions. Every bit checks its property on the same full model.
+TEST_F(NuSmv, ReusesModelAnalysisWithinOneFormula) {
+    options.disable_reachable_states = true;
+    const auto model = workspace.write("source.smv", alternating);
+    const auto checked = evrostos::backends::NuSmvBackend(options).verify(model, "rG p");
+    const auto& result = std::get<evrostos::backends::NuSmvVerification>(checked);
+    ASSERT_EQ(result.summary.exact_value(), evrostos::RobustValue::b0011);
+    for (std::size_t bit : {3u, 2u, 1u}) {
+        ASSERT_TRUE(result.checks[bit].has_value());
+        const auto& check = *result.checks[bit];
+        const auto& output = check.commands.back().standard_output;
+        EXPECT_EQ(output.find("EVROSTOS_MODEL ") != std::string::npos, bit == 3u);
+        EXPECT_NE(output.find("EVROSTOS_PROPERTY "), std::string::npos);
+        EXPECT_EQ(check.transition_relation_total, true);
+        EXPECT_EQ(check.has_admissible_executions, true);
+    }
+}
+
+// A batch stays on its original snapshot even when the file changes. Starting
+// a second session reads the replacement and rechecks the model facts.
+TEST_F(NuSmv, ReusesOnlyFactsFromTheBoundModelSnapshot) {
+    const auto model = workspace.write("model.smv", alternating);
+    evrostos::backends::NuSmvModelSession session(options, model);
+    const auto first = session.check(property("rF p"));
+    ASSERT_EQ(first.outcome, evrostos::backends::CheckOutcome::holds) << diagnostics(first);
+    workspace.write("model.smv", "MODULE main\nVAR p : boolean;\nJUSTICE FALSE\n");
+    const auto original = session.check(property("rG p"));
+    ASSERT_EQ(original.outcome, evrostos::backends::CheckOutcome::violated) << diagnostics(original);
+    EXPECT_EQ(original.has_admissible_executions, true);
+    EXPECT_EQ(original.commands.back().standard_output.find("EVROSTOS_MODEL "), std::string::npos);
+    const auto replaced = evrostos::backends::NuSmvModelSession(options, model).check(property("rG p"));
+    EXPECT_EQ(replaced.outcome, evrostos::backends::CheckOutcome::holds) << diagnostics(replaced);
+    EXPECT_EQ(replaced.has_admissible_executions, false);
+}
+
 // Nested implication must be translated before aggregation. Release exercises
 // all four translated bits, not just ordinary first-bit release.
 TEST_F(NuSmv, PreservesNestedImplicationAndRelease) {
@@ -275,7 +311,7 @@ TEST_F(NuSmv, TimeoutAndOutputLimitsAreInconclusive) {
     options.max_output_bytes = 4096;
     options.timeout = std::chrono::milliseconds(150);
     options.executable = executable("printf '*** This is NuSMV 2.7.1 (test)\\n'\n"
-        "if [ \"$3\" = check.commands ]; then sleep 5; fi\n");
+        "for arg do if [ \"$arg\" = check.commands ]; then sleep 5; fi; done\n");
     result = check(alternating, "p");
     EXPECT_EQ(result.outcome, evrostos::backends::CheckOutcome::inconclusive);
     ASSERT_FALSE(result.commands.empty());

@@ -7,9 +7,9 @@ FetchContent_Declare(nlohmann_json
     URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa)
 FetchContent_MakeAvailable(nlohmann_json)
 add_library(evrostos_cli_report STATIC report.cpp)
-target_link_libraries(evrostos_cli_report PUBLIC evrostos::core PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(evrostos_cli_report PUBLIC evrostos::core nlohmann_json::nlohmann_json)
 evrostos_compile_options(evrostos_cli_report)
-add_executable(evrostos_cli main.cpp formula_list.cpp output.cpp verify.cpp)
+add_executable(evrostos_cli main.cpp backend_arguments.cpp formula_list.cpp output.cpp verify.cpp)
 set_target_properties(evrostos_cli PROPERTIES OUTPUT_NAME evrostos
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 target_link_libraries(evrostos_cli PRIVATE evrostos_cli_report nlohmann_json::nlohmann_json)

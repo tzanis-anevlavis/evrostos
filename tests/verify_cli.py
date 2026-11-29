@@ -43,6 +43,82 @@ class VerifyCli(unittest.TestCase):
                                "--formula-list", str(path), *extra], cwd=self.root,
                               text=True, capture_output=True, timeout=90)
 
+    def test_selected_root_in_each_backend_dialect(self):
+        # On an alternating trace, rG p has four distinct LTL roots and value 0011.
+        self.model.write_text(model_source("FALSE", "!p"))
+        roots = (["(G p)", "(F (G p))", "(G (F p))", "(F p)"] if BACKEND == "nusmv"
+                 else ["([] p)", "(<> ([] p))", "([] (<> p))", "(<> p)"])
+        for index, ltl in enumerate(roots, 1):
+            bit = f"b{index}"
+            outcome = "violated" if index <= 2 else "holds"
+            with self.subTest(bit=bit):
+                run = self.run_cli("rG p", "--bit", bit)
+                self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+                self.assertEqual(run.stdout.splitlines()[0], f"{bit}: {outcome}")
+                report = self.read_report()
+                self.assertEqual((report["selected_bit"], report["ltl_formula"]), (bit, ltl))
+                self.assertEqual(report["status"], outcome)
+                self.assertEqual([(c["bit"], c["outcome"]) for c in report["checks"]], [(bit, outcome)])
+                self.assertNotIn("value", report)
+                self.assertNotIn("possible_values", report)
+                if outcome == "violated":
+                    witness = report["counterexample"]
+                    self.assertEqual(witness["bit"], bit)
+                    self.assertTrue(witness["trace"])
+                    self.assertTrue(self.companion.read_text().endswith(witness["trace"]))
+                else:
+                    self.assertNotIn("counterexample", report)
+                    self.assertFalse(self.companion.exists())
+
+    def test_selected_bit_batch_and_errors(self):
+        # A malformed entry preserves the selected bit and later entries still run.
+        self.model.write_text(model_source("FALSE", "FALSE"))
+        path = self.root / "list.json"
+        for formulas, status, code in [(["p", "!p"], "completed", 0),
+                                       (["p", "p &", "!p"], "error", 2)]:
+            path.write_text(json.dumps(formulas))
+            run = self.run_list(path, "--bit", "b3")
+            self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+            report = self.read_report()
+            self.assertEqual((report["selected_bit"], report["status"]), ("b3", status))
+            results = report["results"]
+            self.assertEqual([r["formula"] for r in results], formulas)
+            self.assertEqual((results[0]["status"], results[-1]["status"]), ("violated", "holds"))
+            self.assertIn("Formula 1: p\nViolated bit: b3", self.companion.read_text())
+            if code == 2:
+                self.assertIn("line", results[1]["diagnostic"])
+                self.assertNotIn("checks", results[1])
+
+        # An undefined model atom reaches the checker with a valid LTL query.
+        self.assertEqual(self.run_cli("undeclared", "--bit", "b1").returncode, 1)
+        report = self.read_report()
+        self.assertEqual((report["status"], report["ltl_formula"]), ("inconclusive", "undeclared"))
+        self.assertEqual(len(report["checks"]), 1)
+        self.assertEqual(report["checks"][0]["outcome"], "execution_error")
+        self.assertTrue(report["checks"][0]["message"])
+        self.assertNotIn("possible_values", report)
+
+    def test_invalid_bit_fails_before_verification(self):
+        for args in [[], ["1"], ["B3"], ["b0"], ["b5"], ["b3", "--bit", "b2"]]:
+            with self.subTest(args=args):
+                run = self.run_cli("p", "--bit", *args)
+                self.assertEqual(run.returncode, 2)
+                self.assertIn("--bit", run.stderr)
+                self.assertFalse(self.report.exists())
+
+    @unittest.skipUnless(BACKEND == "spin", "exercises a bounded SPIN search")
+    def test_selected_bit_memory_cutoff(self):
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        run = self.run_cli("p", "--backend-args", "compile", "-DMEMLIM=1", "--bit", "b3")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.splitlines()[0], "b3: inconclusive")
+        report = self.read_report()
+        self.assertEqual(report["status"], "inconclusive")
+        check, = report["checks"]
+        self.assertEqual((check["bit"], check["outcome"]), ("b3", "inconclusive"))
+        self.assertIn("reached -DMEMLIM bound", check["command"]["stdout"])
+        self.assertFalse(self.companion.exists())
+
     def test_ordered_batch_and_numbered_witnesses(self):
         self.model.write_text(model_source("FALSE", "FALSE"))
         formulas = ["p", "p &", "!p", "p"]
@@ -271,6 +347,161 @@ class VerifyCli(unittest.TestCase):
             self.assertTrue(check["command"]["timed_out"])
             self.assertIn("deadline", check["message"])
             self.assertIn(check["bit"], result.stdout)
+
+    def test_backend_arguments_and_effective_defaults(self):
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        self.assertEqual(self.run_cli("p").returncode, 0)
+        defaults = self.read_report()["backend_configuration"]
+        self.assertEqual(defaults["requested"], [])
+        self.assertEqual(defaults["max_output_bytes"], 4 * 1024 * 1024)
+        if BACKEND == "spin":
+            self.assertEqual(defaults["pinned_version"], "6.5.2")
+            self.assertEqual(defaults["effective"]["compile"],
+                             ["-O0", "-DNOREDUCE", "-DMEMLIM=256", "-o", "pan", "pan.c"])
+            self.assertEqual(defaults["effective"]["search"][-2:], ["-m100000", "-w18"])
+            self.assertEqual(defaults["effective"]["replay"], ["-r", "-N", "evrostos_property"])
+            groups = [("compile", ["-DMEMLIM=512", "-O2", "-DCOLLAPSE"]), ("search", ["-m250000", "-w20"]),
+                      ("replay", ["-v"]), ("search", ["-w20"]), ("compile", ["-DMEMLIM=512"])]
+        else:
+            self.assertEqual(defaults["pinned_version"], "2.7.1")
+            self.assertIn("1000", defaults["effective"]["check"])
+            groups = [("check", ["-df", "-thresh", "2000", "-df"])]
+
+        # Options can precede the checker selection. A batch records each
+        # requested group once, including groups repeated with the same value.
+        path = self.root / "list.txt"
+        path.write_text("p\n!p\n")
+        args = []
+        for stage, tokens in groups:
+            args.extend(["--backend-args", stage, *tokens])
+        run = subprocess.run([CLI, "verify", *args, "--max-output-mib", "8", "--backend", BACKEND, "--model", self.model,
+                              "--formula-list", path], cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        report = self.read_report()
+        config = report["backend_configuration"]
+        self.assertEqual(config["max_output_bytes"], 8 * 1024 * 1024)
+        self.assertEqual(config["requested"], [{"stage": name, "arguments": args} for name, args in groups])
+        self.assertEqual([r["value"] for r in report["results"]], ["1111", "0000"])
+        self.assertTrue(all("backend_configuration" not in r for r in report["results"]))
+        if BACKEND == "spin":
+            self.assertEqual(config["effective"]["compile"],
+                             ["-O2", "-DNOREDUCE", "-DMEMLIM=512", "-DCOLLAPSE", "-o", "pan", "pan.c"])
+            self.assertEqual(config["effective"]["search"], ["-a", "-N", "evrostos_property", "-m250000", "-w20"])
+            self.assertEqual(config["effective"]["replay"], ["-r", "-N", "evrostos_property", "-v"])
+            self.assertIn("depth 1:", report["results"][1]["counterexample"]["trace"])
+        else:
+            self.assertEqual(config["effective"]["check"], ["-s", "-thresh", "2000", "-df", "-source", "check.commands"])
+
+    def test_invalid_backend_arguments_fail_before_verification(self):
+        bad = [[], ["unknown", "-v"], ["--output", "file"]]
+        if BACKEND == "spin":
+            bad += [["compile", "-DMEMLIM="], ["compile", "-DMEMLIM=0"], ["compile", "-DMEMLIM=65537"],
+                    ["compile", "-DMEMLIM=7x"], ["compile", "-DBITSTATE"], ["search", "-DMEMLIM=512"],
+                    ["compile", "-DMA="], ["compile", "-DMA=0"], ["compile", "-DMA=1024"],
+                    ["compile", "-DMA=16x"], ["compile", "-DMA=8", "-DMA=16"],
+                    ["compile", "-O1"], ["compile", "-O0", "-O2"], ["search", "-DCOLLAPSE"],
+                    ["compile", "-DMEMLIM=256", "--backend-args", "compile", "-DMEMLIM=512"],
+                    ["search"], ["search", "-N", "other"], ["search", "-f"], ["replay", "-w20"],
+                    ["search", "-w28"], ["search", "-m1"], ["search", "-m10000001"],
+                    ["search", "-w20", "--backend-args", "search", "-w19"], ["search", "-w18 -m100"]]
+        else:
+            bad += [["search", "-w20"], ["check", "-source", "other"], ["check", "-thresh"],
+                    ["check", "-thresh", "0"], ["check", "-thresh", "2x"], ["check", "-thresh", "3000000000"],
+                    ["check", "-thresh", "100", "--backend-args", "check", "-thresh", "200"]]
+        for args in bad:
+            with self.subTest(args=args):
+                run = self.run_cli("p", "--backend-args", *args)
+                self.assertEqual(run.returncode, 2)
+                self.assertTrue(run.stderr)
+                self.assertFalse(self.report.exists())
+
+    @unittest.skipUnless(BACKEND == "spin", "exercises SPIN state storage")
+    def test_automaton_storage_proves_and_replays(self):
+        # Alternation has a true b3 and a false b2 with a repeating witness.
+        self.model.write_text(model_source("FALSE", "!p"))
+        for flags in (["-DMA", "-DMA=100", "-DMA=1"], ["-DCOLLAPSE", "-DMA=64"]):
+            with self.subTest(flags=flags):
+                run = self.run_cli("rG p", "--backend-args", "compile", *flags)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                report = self.read_report()
+                self.assertEqual(report["value"], "0011")
+                self.assertEqual(report["counterexample"]["bit"], "b2")
+                self.assertTrue(self.companion.read_text().endswith(report["counterexample"]["trace"]))
+                width = "-DMA=100" if "-DMA" in flags else "-DMA=64"
+                compile_args = report["backend_configuration"]["effective"]["compile"]
+                self.assertEqual([arg for arg in compile_args if arg.startswith("-DMA")], [width])
+                self.assertIn("-DNOREDUCE", compile_args)
+
+    @unittest.skipUnless(BACKEND == "spin", "exercises SPIN's encoding width")
+    def test_undersized_automaton_is_inconclusive(self):
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        run = self.run_cli("p", "--backend-args", "compile", "-DMA=2")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        report = self.read_report()
+        self.assertEqual(report["possible_values"], VALUES)
+        self.assertNotIn("counterexample", report)
+        for check in report["checks"]:
+            self.assertEqual((check["outcome"], check["stage"]), ("inconclusive", "search"))
+            self.assertIn("MA too small", check["command"]["stdout"])
+
+    def test_invalid_output_bound_creates_no_report(self):
+        for operand in ("0", "257", "-1", "1.5", "4MiB"):
+            with self.subTest(operand=operand):
+                run = self.run_cli("p", "--max-output-mib", operand)
+                self.assertEqual(run.returncode, 2)
+                self.assertIn("--max-output-mib", run.stderr)
+                self.assertFalse(self.report.exists())
+
+    @unittest.skipUnless(BACKEND == "spin", "exercises a long native trail")
+    def test_replay_limit_preserves_the_complete_witness(self):
+        # One pass through the counter is the shortest repeating execution.
+        self.model.write_text("bool p = false; short x; init { do :: x = (x+1)%12000 od }\n")
+        limited = self.run_cli("rF p", "--max-output-mib", "1")
+        self.assertEqual(limited.returncode, 1, limited.stderr + limited.stdout)
+        for check in self.read_report()["checks"]:
+            self.assertEqual(check["stage"], "replay")
+            self.assertTrue(check["command"]["output_truncated"])
+        raised = self.run_cli("rF p", "--max-output-mib", "8")
+        self.assertEqual(raised.returncode, 0, raised.stderr + raised.stdout)
+        result = self.read_report()
+        self.assertEqual(result["value"], "0000")
+        trace = result["counterexample"]["trace"]
+        self.assertGreater(len(trace), 1024 * 1024)
+        self.assertTrue(self.companion.read_text().endswith(trace))
+
+    @unittest.skipUnless(BACKEND == "spin", "checks the generated verifier's allocator")
+    def test_memory_override_reaches_the_verifier(self):
+        # The default hash table alone exceeds one MiB. The verifier identifies
+        # the exhausted allocator in the search output for each unfinished bit.
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        limited = self.run_cli("p", "--backend-args", "compile", "-DMEMLIM=1")
+        self.assertEqual(limited.returncode, 1, limited.stderr + limited.stdout)
+        report = self.read_report()
+        self.assertEqual(report["possible_values"], VALUES)
+        self.assertEqual([c["bit"] for c in report["checks"]], ["b4", "b3", "b2", "b1"])
+        for check in report["checks"]:
+            self.assertEqual((check["stage"], check["outcome"]), ("search", "inconclusive"))
+            self.assertIn("reached -DMEMLIM bound", check["command"]["stdout"])
+        # The largest accepted limit still allocates only what the model needs.
+        raised = self.run_cli("p", "--backend-args", "compile", "-DMEMLIM=65536")
+        self.assertEqual(raised.returncode, 0, raised.stderr + raised.stdout)
+        self.assertEqual(self.read_report()["value"], "1111")
+
+    @unittest.skipUnless(BACKEND == "spin", "checks the generated verifier's search depth")
+    def test_depth_override_reaches_the_verifier(self):
+        # The counter needs more than two steps to close its cycle. Restricting
+        # search depth must retain uncertainty about the unfinished queries.
+        self.model.write_text("bool p = true; byte x; init { do :: x = (x+1)%16 od }\n")
+        self.assertEqual(self.run_cli("rG p").returncode, 0)
+        self.assertEqual(self.read_report()["value"], "1111")
+        limited = self.run_cli("rG p", "--backend-args", "search", "-m2")
+        self.assertEqual(limited.returncode, 1, limited.stderr + limited.stdout)
+        report = self.read_report()
+        self.assertEqual(report["status"], "inconclusive")
+        unfinished = [c for c in report["checks"] if c["outcome"] == "inconclusive"]
+        self.assertTrue(unfinished)
+        for check in unfinished:
+            self.assertIn("max search depth too small", check["command"]["stdout"])
 
     def test_timeout_seconds(self):
         self.model.write_text(model_source("FALSE", "FALSE"))
