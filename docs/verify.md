@@ -35,15 +35,14 @@ evrostos verify --backend spin --model model.pml --formula 'rG p' --bit b3
 
 The console prints `b3: holds`, `b3: violated`, or `b3: inconclusive`.
 The JSON report identifies the `selected_bit` and records the native
-`ltl_formula` when serialization succeeds. Each translated formula has one
-entry in `checks`, with the usual diagnostics or replayed counterexample.
-The result describes the selected bit. Omit `--bit` to determine the
-five-valued result.
+`ltl_formula` when serialization succeeds. For each input formula, `checks` contains one entry for the selected bit.
+A failed or incomplete check includes diagnostics. A validated violation
+includes the replayed counterexample. Omit `--bit` for five-valued verification.
 
 A decided bit exits with 0, an unresolved bit with 1, and an input or report
 error with 2. A formula list applies the same bit to every entry. Its top-level
 status is `completed` when all bits are decided, `inconclusive` when any is
-unresolved, or `error` when an input or report error occurs.
+unresolved, or `error` when an entry has an input error. A report write failure exits with 2.
 
 ## Native checker arguments
 

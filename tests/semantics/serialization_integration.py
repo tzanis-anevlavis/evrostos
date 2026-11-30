@@ -1,5 +1,6 @@
 """Parse emitted formula text independently and compare it with the input LTL DAG."""
 
+import argparse
 from pathlib import Path
 import random
 import re
@@ -112,28 +113,25 @@ class SerializationIntegrationTests(unittest.TestCase):
         for _ in range(100):
             self.assert_round_trip(source_of(formula(4)))
 
-    def test_nusmv_lexer_keywords_are_rejected(self):
-        parser = ROOT / "modules/NuSMV-2.6.0/NuSMV/code/nusmv/core/parser"
-        names = set()
-        for path in parser.glob("input.l.*"):
-            names.update(re.findall(r'^"([A-Za-z][A-Za-z0-9]*)"', path.read_text(), re.MULTILINE))
-        self.assertGreater(len(names), 90)
-        for name in sorted(names):
-            with self.subTest(name=name):
-                result = run_core(name, "serialize-nusmv")
-                self.assertFalse(result["ok"], result)
-                self.assertEqual(result["error"]["code"], "invalid_identifier")
-
-    def test_spin_lexer_keywords_are_rejected(self):
-        lexer = (ROOT / "modules/Spin/Src/spinlex.c").read_text()
-        tables = lexer[lexer.index("} LTL_syms[]"):lexer.index("static int\ncheck_name")]
-        names = set(re.findall(r'\{\s*"([A-Za-z][A-Za-z0-9]*)"', tables))
-        self.assertGreater(len(names), 60)
-        for name in sorted(names):
-            with self.subTest(name=name):
-                result = run_core(name, "serialize-spin")
-                self.assertFalse(result["ok"], result)
-                self.assertEqual(result["error"]["code"], "invalid_identifier")
+    def test_checker_lexer_keywords_are_rejected(self):
+        keywords = fixture("lexer_keywords.json")
+        # Check the fixture against each upstream source tree available in this build.
+        if OPTIONS.nusmv_parser is not None:
+            names = set()
+            for path in OPTIONS.nusmv_parser.glob("input.l.*"):
+                names.update(re.findall(r'^"([A-Za-z][A-Za-z0-9]*)"', path.read_text(), re.MULTILINE))
+            self.assertEqual(sorted(names), keywords["nusmv"])
+        if OPTIONS.spin_lexer is not None:
+            lexer = OPTIONS.spin_lexer.read_text()
+            tables = lexer[lexer.index("} LTL_syms[]"):lexer.index("static int\ncheck_name")]
+            names = set(re.findall(r'\{\s*"([A-Za-z][A-Za-z0-9]*)"', tables))
+            self.assertEqual(sorted(names), keywords["spin"])
+        for dialect, names in keywords.items():
+            for name in names:
+                with self.subTest(dialect=dialect, name=name):
+                    result = run_core(name, f"serialize-{dialect}")
+                    self.assertFalse(result["ok"], result)
+                    self.assertEqual(result["error"]["code"], "invalid_identifier")
 
     def test_text_parser_rejects_corrupt_output(self):
         for dialect in ("nusmv", "spin"):
@@ -148,7 +146,10 @@ class SerializationIntegrationTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Pass the CMake-built translation_test_driver path")
-    cpp_integration.DRIVER = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("driver", type=Path)
+    parser.add_argument("--nusmv-parser", type=Path)
+    parser.add_argument("--spin-lexer", type=Path)
+    OPTIONS = parser.parse_args()
+    cpp_integration.DRIVER = OPTIONS.driver.resolve(strict=True)
     unittest.main(argv=[sys.argv[0]], verbosity=2)
