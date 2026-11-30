@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "Transcribed historical reports, not reproduced backend runs. All paths are repository-relative.",
+  "status": "Values transcribed from the historical reports. Paths are repository-relative.",
   "cases": [
     {
       "id": "aac-original",
@@ -26,7 +26,7 @@
       "report": "case_studies/HSCC19/expected_results/telephone_rLTL.txt",
       "manifest_model": "case_studies/HSCC19/aac_original.smv",
       "replay_model": "case_studies/HSCC19/telephone.smv",
-      "replay_note": "Known wrong-model manifest. Candidate replay model is inferred; confirm before integration.",
+      "replay_note": "The manifest names AAC. The telephone model defines the propositions used by these formulas; the report names only model.smv.",
       "expected": ["0001", "0011", "0001", "0001", "0011", "0011", "1111", "0001", "0001"]
     },
     {

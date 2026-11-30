@@ -1,8 +1,7 @@
 # rLTL translation semantics
 
 The C++ core implements these rules for the grammar below, including nested
-implications outside the efficient fragment. See the [legacy audit](legacy-audit.md)
-for differences from Java.
+implications outside the efficient fragment.
 
 ## Values and bit order
 
@@ -16,10 +15,15 @@ Robust negation maps `1111` to `0000` and every other value to `1111`;
 it is neither bitwise complement nor an involution (`!!a` need not equal `a`).
 Robust implication `a => b` is `1111` when `a <= b`, and `b` otherwise.
 
-For `rG p`, the five values distinguish: never true;
-true a positive finite number of times; true and false infinitely often;
-false a positive finite number of times; always true. This interpretation is
-specific to the formula `rG p`.
+For `rG p`, the bits ask successively weaker questions about an execution.
+
+| Value | Occurrences of `p` |
+| --- | --- |
+| `1111` | True at every position |
+| `0111` | False at least once, but true from some position onward |
+| `0011` | Both true and false infinitely often |
+| `0001` | True at least once, but only finitely often |
+| `0000` | Never true |
 
 ## Translation rules
 
@@ -44,34 +48,19 @@ For implication, `C4 = A4 -> B4` and `Ci = (Ai -> Bi) & C(i+1)` for
 `i = 3,2,1`: each bit conjoins the implications from `i` through 4.
 Robust release `phi rR psi` and `!(!phi rU !psi)` are semantically distinct.
 
-The rules follow Section 4, Table 2 of Anevlavis, Philippe, Neider,
-and Tabuada, *Being Correct Is Not Enough: Efficient Verification Using Robust
-Linear Temporal Logic*, ACM Transactions on Computational Logic 23(2), Article 8,
-2022, [DOI: 10.1145/3491216](https://doi.org/10.1145/3491216).
-Section 4 is on pages 8:18-8:19, Table 2 on 8:19. Equations (29)-(31) define
-the translations, (32) gives their ordering, and Lemma 4.1 states the translation
-result. Section 3 defines the truth algebra; Section 6 gives optimizations for
-the efficient fragment.
-
-The open-access [arXiv version](https://arxiv.org/abs/2102.11991v2) has the same
-table on page 17. [`translation_rules.json`](../tests/semantics/translation_rules.json)
-encodes the rules as printer-independent ASTs and records PDF verification metadata.
+Section 4, Table 2 gives the translation rules. Lemma 4.1 establishes that
+evaluating each LTL formula yields the corresponding bit of the rLTL value.
+[Anevlavis et al., *Being Correct Is Not Enough*](https://doi.org/10.1145/3491216)
+([open-access version](https://arxiv.org/abs/2102.11991v2)).
 
 ## System-level result and early termination
 
 The model-level value is the infimum of the formula's values over admissible
 infinite executions. Universal model checking of each `Ti` yields its bits.
-`Evrostos::translate` returns these formulas; `Evrostos::verify` checks them
-through a caller-supplied LTL checker and [aggregates the evidence](verification.md).
 
-Checking `T4`, `T3`, `T2`, then `T1` allows early termination: a false bit makes
-all stronger bits false.
-
-A proof establishes a true bit; a counterexample establishes a false bit.
-Failed or incomplete checks leave a bit unresolved unless a counterexample
-has been found. An exact rLTL result requires enough evidence to determine
-all four bits. The [legacy wrapper](legacy-audit.md#parser-and-io-boundaries)
-does not distinguish all checker failures from false results.
+Since a false bit makes all stronger bits false, verification can stop at the
+first counterexample. The [verification API](verification.md#scheduling-and-evidence)
+defines the bounds returned when a check is inconclusive.
 
 Implication is translated before aggregation, preserving the relationship
 between its operands on each execution. Aggregating operand values separately
@@ -87,8 +76,8 @@ are true) or `1111` (the result is `B`). The core efficient fragment restricts
 every implication's antecedent this way. The extended fragment also permits
 one unrestricted outermost implication with operands in the core fragment.
 
-For that outermost implication, the wrapper checks queries `Qi = Ai -> Bi`
-weakest to strongest. When it reaches `Qi`, all weaker queries have been proved
+For that outermost implication, the algorithm in Section 6 checks the queries
+`Qi = Ai -> Bi` from weakest to strongest. When it reaches `Qi`, all weaker queries have been proved
 true, so checking `Qi` equals checking the suffix conjunction defining `Ti`.
 The raw query vector can be an invalid truth value, making this shortcut
 unsuitable for a subformula whose enclosing operator needs semantic bits.
@@ -99,10 +88,27 @@ See Definition 9, Algorithm 1, and Section 6 of
 The C++ core always uses the translation table, without fragment optimizations.
 It shares immutable AST nodes; [text expansion can be exponential](core.md#diagnostics-and-bounds).
 
-## Language compatibility profile
+The archived Java translator's default visitor used pointwise implication. This
+agrees with robust implication when the antecedent is Boolean-valued, but can
+produce invalid bits for unrestricted nested implications. For example, on a
+trace where `rG p = 0111` and `rG q = 0000`, `(rG p) => (rG q)` has value
+`0000`, while the Java visitor produces query bits `1000`. Negating those bits
+then gives the wrong result. The Java optimized visitor handles implication
+with ordered operands, but does not support `rU` or `rR`. Optional differential
+tests compare both archived visitors with the C++ translation and direct rLTL
+evaluation. The Java implementations are test references, not part of the
+runtime.
 
-The grammar preserves JavaCC precedence and associativity, including implication
-binding more tightly than conjunction:
+## Archived Java comparison
+
+The optional Java differential suite uses sources extracted from Git history
+and is disabled by default. Run it with `EVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS`
+as described in [the test instructions](../tests/semantics/README.md#archived-java-comparison).
+
+## Input grammar
+
+Implication binds more tightly than conjunction. For example, `p & q => r`
+parses as `p & (q => r)`.
 
 ```text
 expression  := disjunction EOF
@@ -119,8 +125,5 @@ Binary operators associate left. Whitespace is space, tab, CR, or LF. Longest-ma
 lexing makes `rGp` an identifier and `rG p` an operator application. Operator
 keywords cannot be identifiers. Uppercase letters are allowed; underscores, dots,
 indexing, numeric literals, and model predicates are not. Translation preserves
-identifier spelling. Extensions to identifiers, constants, or precedence change
-the input language and its compatibility profile.
-
-[`parser_cases.json`](../tests/semantics/parser_cases.json) tests acceptance and
-grouping in C++ without Java; the optional differential suite runs both parsers.
+identifier spelling. Define model predicates as Boolean symbols before referring
+to them in a formula.

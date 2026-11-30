@@ -503,6 +503,25 @@ class VerifyCli(unittest.TestCase):
         for check in unfinished:
             self.assertIn("max search depth too small", check["command"]["stdout"])
 
+    @unittest.skipUnless(BACKEND == "spin", "uses original RERS Promela models")
+    def test_compact_replay_recovers_long_rers_counterexamples(self):
+        from case_studies import catalog
+        cases = catalog()
+        for name, index, bit in (("rers16-103", 8, "b2"), ("rers16-104", 1, "b3")):
+            with self.subTest(case=name, formula=index):
+                case = cases[name]
+                run = subprocess.run([CLI, "verify", "--backend", BACKEND, "--model", case.model,
+                                      "--formula", case.formulas[index - 1]], cwd=self.root,
+                                     capture_output=True, text=True, timeout=120)
+                self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+                result = self.read_report()
+                self.assertEqual(result["value"], case.expected[index - 1])
+                self.assertEqual(result["counterexample"]["bit"], bit)
+                trace = result["counterexample"]["trace"]
+                self.assertIn("<<<<<START OF CYCLE>>>>>", trace)
+                self.assertIn("spin: trail ends after", trace)
+                self.assertEqual(self.companion.read_text().split("\n\n", 1)[1], trace)
+
     def test_timeout_seconds(self):
         self.model.write_text(model_source("FALSE", "FALSE"))
         for seconds in ("1", "86400"):

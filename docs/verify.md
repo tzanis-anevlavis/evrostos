@@ -35,15 +35,11 @@ evrostos verify --backend spin --model model.pml --formula 'rG p' --bit b3
 
 The console prints `b3: holds`, `b3: violated`, or `b3: inconclusive`.
 The JSON report identifies the `selected_bit` and records the native
-`ltl_formula` when serialization succeeds. Each translated formula has one
-entry in `checks`, with the usual diagnostics or replayed counterexample.
-The result describes the selected bit. Omit `--bit` to determine the
-five-valued result.
-
-A decided bit exits with 0, an unresolved bit with 1, and an input or report
-error with 2. A formula list applies the same bit to every entry. Its top-level
-status is `completed` when all bits are decided, `inconclusive` when any is
-unresolved, or `error` when an input or report error occurs.
+`ltl_formula` when serialization succeeds. For each input formula, `checks` contains one entry for the selected bit.
+On a formula list, the same bit is checked for every entry. Its batch status
+is `completed` when all bits are decided, `inconclusive` when any remains
+unresolved, or `error` when an entry has an input error. Omit `--bit` for
+five-valued verification.
 
 ## Native checker arguments
 
@@ -99,22 +95,16 @@ verification continues with the next one.
 
 ## Console and exit status
 
-For five-valued verification, the CLI reports the following outcomes.
-
-| Exit | Result | Example first line |
+| Exit | Meaning | Example console output |
 | --- | --- | --- |
-| 0 | Exact robust value | `Exact value: 0011` |
-| 1 | Several robust values remain possible | `Inconclusive: {0000, 0001}` |
+| 0 | Exact truth value or decided bit | `Exact value: 0011` or `b3: violated` |
+| 1 | Inconclusive result | `Inconclusive: {0000, 0001}` |
 | 2 | Input, invocation, or report error | `Error: model is not a regular file: model.smv` |
 
-Every exact value, including `0000`, exits with 0. For an inconclusive run,
-the console identifies each unresolved check and its reason. When a witness
-exists, the console names its bit and the plain-text trace file. The final line gives the saved report path.
-Invalid command syntax and report write failures go to standard error.
-
-For a batch, exit 2 takes precedence if any entry has status `error`.
-Otherwise the CLI exits with 1 if any entry is inconclusive, or 0 if all
-values are exact.
+A batch returns the highest applicable exit code. For an inconclusive result,
+the console identifies each unresolved check and its reason. It prints the
+report path and, when a counterexample exists, the trace file path. Invalid
+command syntax and report write failures go to standard error.
 
 ## JSON report
 
@@ -126,6 +116,9 @@ A batch report includes the absolute `formula_list` path and an ordered
 `results` array. Each entry contains its one-based `index`, original `formula`,
 and the same result fields as a single-formula report. A malformed list produces
 a top-level diagnostic and an empty `results` array.
+
+The JSON report uses UTF-8. Invalid byte sequences in filenames and checker
+output appear as the Unicode replacement character.
 
 Five-valued verification uses these result fields.
 
@@ -151,8 +144,8 @@ and diagnostic. A later proof can establish an exact value even after a failed
 check. The report retains both checks.
 
 A validated violation adds `counterexample.bit` and `counterexample.trace`.
-For exact values `0000`, `0001`, `0011`, and `0111`, the witness belongs to
-`b4`, `b3`, `b2`, and `b1`, respectively. For example, if `b4` times out and
+For an exact result, the witness corresponds to the rightmost zero in the
+truth value. An inconclusive result can also have a witness. If `b4` times out and
 `b3` is violated, the report contains `["0000", "0001"]`, the `b4` diagnostic,
 and the `b3` witness. NuSMV contributes its BDD-validated trace, and SPIN
 contributes its readable trail replay. The report embeds this text before the
@@ -169,6 +162,3 @@ same formula numbers as the JSON results. On a case-insensitive filesystem,
 report such as `spin.json`, the companion is `spin.json.counterexamples.txt`.
 Rerunning the same report replaces its trace
 or removes the previous generated trace when the run has no validated violation.
-
-The JSON report uses UTF-8. Invalid byte sequences in filenames and checker output
-are displayed as the Unicode replacement character.

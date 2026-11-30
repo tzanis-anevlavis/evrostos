@@ -1,34 +1,19 @@
 # Semantic and compiled-core tests
 
-From the repository root, run reference and harness tests with Python 3.10+
-(standard library only):
+Run the reference semantics tests from the repository root with Python 3.10
+or later. They use the standard library.
 
 ```sh
 python3 -B -m unittest discover -s tests/semantics -p 'test_*.py' -v
 ```
 
-Include C++ API and integration tests with C++20 and CMake 3.20+:
-
-```sh
-cmake -S . -B build/core-debug -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/core-debug --parallel
-ctest --test-dir build/core-debug --output-on-failure
-```
-
-Neither command sequence uses Java, model checkers, or the legacy wrapper.
-CMake downloads GoogleTest as described below; the Python-only command has no
-third-party dependencies. `-B` suppresses Python bytecode; build output stays
-under ignored `build/`. `BUILD_TESTING=OFF` builds only the library, without
-GoogleTest, Python, Java, or downloads; see
-[build options](../../docs/core.md#build-and-test-locally).
+Build the C++ tests using the [core build instructions](../../docs/core.md#build-and-test-locally).
 
 ## C++ unit tests
 
-`core_test.cpp` uses GoogleTest 1.18.0. CMake fetches its source archive with a
-pinned SHA-256 and builds `gtest_main`; GoogleMock and installation are disabled.
-The dependency is confined to test builds and is not linked into `evrostos_core`.
-CTest discovers each unit test separately, with the `core.api.` prefix and `unit`
-label. Assertions report the failing source line and actual/expected values.
+CMake verifies the GoogleTest 1.18.0 source archive against its pinned
+SHA-256. CTest exposes individual core API tests under the `core.api.` prefix.
+Use `-L unit` to run unit tests or `-R` to select a test by name.
 
 ```sh
 ctest --test-dir build/core-debug -L unit --output-on-failure
@@ -45,8 +30,6 @@ ctest --test-dir build/core-offline --output-on-failure
 ```
 
 The local-source override bypasses downloading and archive checksum validation.
-`translation_test_driver` retains its own `main()` and JSON protocol for the
-Python semantic and Java differential suites; it is not a GoogleTest executable.
 
 ## What is checked
 
@@ -60,7 +43,6 @@ Python semantic and Java differential suites; it is not a GoogleTest executable.
 | Parser | Acceptance, rejection, grouping, diagnostics, byte/nesting/node limits |
 | C++ API | Ownership, immutable shared nodes, bounded DAG growth, reentrancy |
 | Serialization | NuSMV/SPIN operator spellings, identifiers, output bounds, text-to-AST round trips |
-| Java (optional) | Parser, both visitors, CLI, semantic comparisons, expected differences |
 
 `reference.py` evaluates rLTL from five-valued algebra and temporal limits,
 independently of the translation rules. Its LTL evaluator uses Boolean
@@ -68,20 +50,17 @@ least/greatest fixed points. Both operate on lassos: finite prefixes followed
 by nonempty, infinitely repeating cycles. These distinguish `FG` from `GF`
 and test cycle wraparound.
 
-`translation_rules.json` encodes Section 4, Table 2 (page 8:19) of the
-[paper](https://doi.org/10.1145/3491216) as AST templates. Metadata identifies the
-verified PDF; running tests does not require it. Tests compare template outputs
-with direct rLTL evaluation, substituting templates for nested formulas.
+`translation_rules.json` contains syntax-tree templates for the
+[translation rules](../../docs/semantics.md#translation-rules). For nested
+formulas, the tests compose templates and compare their values with direct
+rLTL evaluation. `cpp_integration.py` uses `translation_test_driver` to read
+the compiled translator’s syntax trees as JSON and evaluate them on the same traces.
 
-`cpp_integration.py` evaluates compiled C++ output with the same oracle.
-Its `translation_test_driver` exports a shared DAG through a private test
-interface, preserving node sharing.
-
-`serialization_integration.py` parses emitted NuSMV and SPIN formula text and
-compares all four trees with the C++ DAG. It covers named/historical formulas,
-binary-operator nesting, and 100 seeded formulas. Lexer keyword checks use the
-vendored sources. GoogleTest covers exact spellings, diagnostics, output limits,
-and concurrency; see [serialization](../../docs/serialization.md).
+The serialization tests parse each emitted NuSMV or SPIN formula and compare
+its tree with the corresponding LTL root. Cases include historical formulas,
+nested binary operators, and 100 seeded formulas. Core-only tests check
+reserved words against a fixture. Backend builds also compare the fixture
+with the NuSMV and SPIN lexers. [Serialization tests](../../docs/serialization.md#tests).
 
 ## Fixtures
 
@@ -90,79 +69,30 @@ JSON uses `schema_version: 1`. rLTL ASTs encode atoms as strings and operators a
 LTL templates use `!`, `&`, `|`, `->`, `X`, `F`, `G`, `U`, `R`, with
 `a1` through `a4` and `b1` through `b4` as operand-bit placeholders.
 Trace states list true atoms; all others are false. `expected` is the value at
-position zero, while differential checks cover every position. Historical
-results are unverified replay targets; the telephone manifest's model mismatch
-is recorded in the [audit](../../docs/legacy-audit.md#historical-corpus).
+position zero. The historical fixture supplies expected results for the
+[original-model checks](../../docs/case-studies.md), including the model
+override for the telephone manifest.
 
-## Java differential tests
+## Archived Java comparison
 
-Enable Java comparisons with JDK 11+ (`java` and `javac`):
+The optional differential suite compares the C++ parser and translator with
+the archived Java sources, including both translation visitors. It also
+compares results with direct rLTL evaluation over exhaustive and generated
+lasso traces. The suite covers parser acceptance and grouping, implication
+behavior, depth limits, and unsupported operators. It requires JDK 11 or later
+and is disabled by default. Extract the archived source and run the suite with:
 
 ```sh
+mkdir -p build/academic-reference
+git archive 44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79 modules/rltl2ltl/src \
+  | tar -x -C build/academic-reference
 cmake -S . -B build/core-java -DCMAKE_BUILD_TYPE=Debug \
+  -DEVROSTOS_JAVA_REFERENCE_SOURCE_DIR="$PWD/build/academic-reference/modules/rltl2ltl/src" \
   -DEVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS=ON
 cmake --build build/core-java --parallel
 ctest --test-dir build/core-java --output-on-failure
 ```
 
-This compiles unchanged sources in `modules/rltl2ltl/src`, including the generated
-parser, into the build tree. Java comparisons do not run Ant/JavaCC, download
-additional dependencies, or write into `modules/`. The option defaults to `OFF`;
-library-only builds ignore it. When enabled, missing tools fail configuration
-and Java process errors fail the build or tests.
-
-To override JDK discovery, pass
-`-DJava_JAVA_EXECUTABLE=/path/to/jdk/bin/java` and
-`-DJava_JAVAC_EXECUTABLE=/path/to/jdk/bin/javac` to CMake.
-
-`-DEVROSTOS_JAVA_REFERENCE_JAR=/absolute/path/to/rltl2ltl.jar` adds a separate
-run against an archive alongside the source run, each with its own classpath.
-The local JAR is untracked and optional. `ctest --test-dir build/core-java -V -L java`
-shows the JVM version, reference path, SHA-256 (archive or class tree), and counters.
-
-`java_differential.py` uses `tests/java/LegacyBridge.java` to serialize existing
-Java ASTs returned by the parser and translation visitors. Checks include:
-
-- Parser acceptance and AST grouping: fixtures, every binary-operator pair,
-  unary combinations, keyword/identifier edges, ASCII characters in three
-  contexts, selected non-ASCII characters, seeded mutations, and random tokens.
-  The bridge resets the static JavaCC parser after each request, including errors.
-- Default visitor: compare semantic bits where every implication antecedent is
-  `rG`/`rR`-free, including implication-free formulas. Check the guard recursively.
-- Outermost implication: with guarded operands, compare weakest-to-strongest
-  scheduling of Java queries with C++ values. Cover all 25 operand-value pairs
-  and 625 two-execution combinations. A test helper simulates scheduling.
-- Optimized visitor: compare unrestricted implications without `rU`/`rR`;
-  require unsupported-operator errors when either occurs.
-- Expected differences: assert Java and rLTL values for outer, negated, and
-  antecedent-nested implication. Check Java acceptance versus C++ `depth_limit`
-  at the bound; diagnostic text and resource policies need not match.
-- Historical/instructional inputs: compare ASTs and translations on synthetic
-  traces. The 37 reported model-checking results serve as replay targets.
-- CLI: run default and `-O` translation in separate JVMs; compare four output
-  lines with visitor ASTs. Check error exit statuses, stdin/stdout, and file I/O
-  with spaces in paths. Archive runs use `java -jar`, testing the manifest entry point.
-- Harness: check fragment classification, repeatable generation, and detection
-  of eight mutations: bit reversal, `FG`/`GF` swap, pointwise negation/implication,
-  dropped `X`, and incorrect eventually/until/release rules.
-
-For formulas with at most two atoms, test every valuation and loop entry on
-one-to-three-position lassos, plus 24 seeded lassos of four to twelve positions:
-252 cases for two atoms. Larger historical alphabets use constant, singleton,
-alternating, and seeded traces. Compare all four bits at every position.
-Every semantic case checks C++ against direct rLTL evaluation. Default-Java
-bitwise parity assertions apply to formulas satisfying the recursive antecedent
-guard; outer implications use the scheduling comparison.
-
-## Limits
-
-Coverage is limited to the test corpus. Equivalence over all formulas and
-infinite traces remains unverified. Syntax extensions, unbounded inputs,
-checker acceptance of serialized text, wrapper integration/file protocols, and
-model-checker results are outside the automated test scope.
-Backend aggregation, scheduling, unknown/error outcomes, evidence retention,
-property selection/polarity, resource limits, and concurrency need adapter tests;
-the [audit](../../docs/legacy-audit.md) records source findings only for those paths.
-See [semantics](../../docs/semantics.md) for the mathematical definitions and
-[the validation record](../../docs/legacy-audit.md#executable-validation-record)
-for measured coverage and platform limits.
+The test compares parser behavior and translations across traces. See
+[rLTL translation semantics](../../docs/semantics.md#archived-java-comparison)
+for the implication difference that motivates the comparison.
