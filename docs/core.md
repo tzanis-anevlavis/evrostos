@@ -1,44 +1,9 @@
-# Internal C++ core
+# C++ translation and verification API
 
-The C++20 library in `src/` translates rLTL formulas into four LTL abstract
-syntax trees (ASTs). The separate application in `modules/` uses Java and the
-vendored model checkers.
-
-## Structure
-
-```text
-src/
-  evrostos.hpp / evrostos.cpp     Public Evrostos entry point and result types
-  verification.hpp / .cpp        Backend-independent scheduling and value bounds
-  ltl.hpp                       Read-only LTL nodes returned by translation
-  backends/
-    check.hpp                   Shared single-property checker outcomes
-    serialization.hpp / .cpp    Bounded NuSMV and SPIN formula printers
-    spin.hpp / spin.cpp         Optional LTL and rLTL SPIN adapter
-    nusmv.hpp / nusmv.cpp       Optional LTL and rLTL NuSMV adapter
-    detail/                     POSIX process execution and checker result parsing
-  detail/
-    rltl.hpp                    Internal parsed representation and diagnostics
-    parser.hpp / parser.cpp     Legacy-compatible grammar
-    translator.hpp / .cpp       Section 4, Table 2 translation
-tests/
-  core_test.cpp                 API, ownership, sharing, limits, reentrancy
-  verification_test.cpp         Scheduling and evidence-bound aggregation
-  serialization_test.cpp        Backend syntax, identifiers, output limits
-  spin_test.cpp                 Native SPIN integration and semantic cases
-  spin_verification_test.cpp    End-to-end rLTL verification and per-bit evidence
-  spin_result_test.cpp          Verifier output and trail validation
-  nusmv_test.cpp                Native BDD checking, fairness and rLTL scheduling
-  nusmv_result_test.cpp         NuSMV verdict and replay evidence validation
-  process_test.cpp              POSIX process execution and resource limits
-  translation_driver.cpp        Private bridge to the Python reference tests
-  java/LegacyBridge.java        Private bridge to the Java parser and visitors
-  semantics/                    Fixtures and independent semantic evaluation
-```
-
-`evrostos::Evrostos` is the public API; the parser and translator are internal.
-Link the static CMake target `evrostos_core` or its alias `evrostos::core`.
-The [verification CLI](verify.md) uses the native backends and this core.
+Link `evrostos::core` (CMake target `evrostos_core`) and include
+`evrostos.hpp`. `Evrostos::translate` returns four LTL syntax trees.
+`Evrostos::verify` checks them through a caller-supplied LTL checker and
+returns a robust value or bounds on that value. [Verification API](verification.md).
 
 ## Translation API
 
@@ -61,7 +26,7 @@ if (const auto* error = std::get_if<evrostos::Diagnostic>(&result)) {
 The roots represent bits `b1` through `b4`, strongest to weakest. Translation
 supports all [operators](semantics.md#translation-rules), including nested
 implications, without fragment-specific optimizations. The
-[grammar](semantics.md#language-compatibility-profile) defines identifiers,
+[grammar](semantics.md#input-grammar) defines identifiers,
 precedence, and associativity; numeric truth constants are unsupported.
 
 Each LTL node has an operator, an atom name, and up to two children. Atoms have
@@ -94,24 +59,17 @@ traversal, and destruction, including left-associated chains. Allocation failure
 such as `std::bad_alloc` propagate as exceptions. A call returns either a complete
 `Translation` or a `Diagnostic`.
 
-Translation performs no filesystem I/O, process execution, or model checking.
-The library also provides [backend formula printers](serialization.md) with
-separate serialization diagnostics and output-size limits.
-The optional [SPIN adapter](spin.md) links separately as `evrostos::spin`.
-
-`Evrostos::verify` performs [four-bit verification](verification.md) through a
-caller-supplied LTL checker. It returns an exact robust value or bounds derived
-from completed evidence. The core itself performs no process or filesystem I/O.
+Translation operates entirely in memory. To use the resulting trees, pass them
+to a [formula printer](serialization.md) or a native checker adapter. The
+[SPIN](spin.md) and [NuSMV](nusmv.md) adapters link separately as
+`evrostos::spin` and `evrostos::nusmv`.
 
 ## Build and test locally
 
 Requires C++20 and CMake 3.20+. Tests use GoogleTest 1.18.0 and Python 3.10+
 (standard library only). CMake downloads the checksum-pinned GoogleTest source
 into the build directory at first configuration; an
-[offline source override](../tests/semantics/README.md#cpp-unit-tests) is available.
-Only the optional [Java comparisons](../tests/semantics/README.md#java-differential-tests)
-require JDK 11+. Core tests require no model checker; enabling
-`EVROSTOS_ENABLE_SPIN` adds native checker builds and integration tests.
+[offline source override](../tests/semantics/README.md#c-unit-tests) is available.
 
 ```sh
 cmake -S . -B build/core-debug -DCMAKE_BUILD_TYPE=Debug
@@ -119,7 +77,8 @@ cmake --build build/core-debug --parallel
 ctest --test-dir build/core-debug --output-on-failure
 ```
 
-Build only the internal library, without GoogleTest, Python, Java, or downloads:
+For a library-only build, disable tests. This configuration requires only
+CMake and a C++20 compiler.
 
 ```sh
 cmake -S . -B build/core-only -DBUILD_TESTING=OFF
@@ -134,10 +93,5 @@ cmake --build build/core-sanitize --parallel
 ctest --test-dir build/core-sanitize --output-on-failure
 ```
 
-With `BUILD_TESTING=ON`, a driver exports the LTL DAG to Python through a private
-test protocol.
-Tests cover the parser, published rules, named and generated formulas, and historical inputs
-using independent rLTL evaluation. Serialization tests compare parsed backend
-text with the original LTL DAG. `EVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS=ON`
-also exercises the Java parser, both visitors, and CLI, including implication
-and resource-limit differences. See [test coverage and limits](../tests/semantics/README.md).
+The [test guide](../tests/semantics/README.md) describes the independent rLTL
+evaluator and the checks on the translated and serialized formulas.

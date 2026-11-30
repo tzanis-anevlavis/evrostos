@@ -60,8 +60,7 @@ as `(left operator right)`. For example, `rG p` produces:
 
 The syntax follows the [NuSMV 2.6 manual, §2.4.3](https://nusmv.fbk.eu/userman/v26/nusmv.pdf)
 and [SPIN inline-LTL reference](https://spinroot.com/spin/Man/ltl.html).
-SPIN's inline mechanism handles counterexample polarity when consuming a positive
-property. The printer performs no negation for the checker.
+SPIN negates the positive inline property internally when searching for a counterexample.
 
 ## Identifiers and SPIN next
 
@@ -69,9 +68,8 @@ Atoms use the core's ASCII alphabet `[A-Za-z][A-Za-z0-9]*`. Validation is
 case-sensitive and rejects the selected backend's reserved words, including
 Boolean constants. Names such as `GFReady2` remain unchanged.
 NuSMV's reserved set combines its manual's list with its lexer keywords.
-SPIN's set covers Promela and inline-LTL keywords. The checked-in
-[NuSMV lexer](../modules/NuSMV-2.6.0/NuSMV/code/nusmv/core/parser/input.l.2.50)
-and [SPIN lexer](../modules/Spin/Src/spinlex.c) provide regression coverage.
+SPIN's set covers Promela and inline-LTL keywords. The [keyword fixture](../tests/semantics/lexer_keywords.json) records the
+alphanumeric keywords from the NuSMV 2.7.1 and SPIN 6.5.2 lexers.
 
 An atom must resolve to a Boolean-valued symbol or predicate in the supplied
 model. Serialization does not inspect declarations, expand macros, map names,
@@ -86,9 +84,8 @@ auto serialized = evrostos::backends::serialize_spin(
     bit, {.allow_next = true});
 ```
 
-This option permits the spelling `X`; it does not configure a checker. The
-execution configuration must use SPIN built with `NXT` and disable partial-order
-reduction for properties using next. See the
+Checking a serialized `X` requires SPIN built with `NXT` and partial-order
+reduction disabled. See the
 [SPIN reference notes](https://spinroot.com/spin/Man/ltl.html).
 
 The [SPIN backend](spin.md) supplies this configuration and disables statement
@@ -135,22 +132,8 @@ cmake --build build/core-debug --parallel
 ctest --test-dir build/core-debug -L serialization --output-on-failure
 ```
 
-GoogleTest covers every operator, four-bit order, grouping, identifiers,
-SPIN-next gating, null roots, exact byte boundaries, shared-node expansion,
-overflow-sized formulas, depth, and concurrent calls.
-
-The Python integration suite independently parses both output dialects back to
-LTL trees and compares every bit with the original DAG. Cases include named and
-historical formulas, all ordered binary-operator pairs in both operand positions,
-and 100 seeded formulas. Additional checks cover lexer keywords and malformed
-text rejected by the test parser. The parser recognizes the emitted subset;
-these tests do not execute NuSMV or SPIN or establish model-checking results.
-The optional [SPIN backend suite](spin.md#tests) additionally runs the emitted
-syntax through SPIN's native parser, verifier generation, compilation, and search.
-The [NuSMV backend suite](nusmv.md) runs every emitted operator through NuSMV
-2.7.1's parser, BDD checker, and counterexample replay.
-
-On 2026-10-08, all 49 CTest entries passed in Debug, Release, and ASan/UBSan
-builds on macOS ARM64 with AppleClang 21.0.0. This includes 26 serialization
-unit cases, the five-method serialization integration suite, and both Java
-differential suites. Offline default tests and a library-only build also passed.
+The unit tests cover operator spelling, bit order, identifier validation,
+sharing, concurrency, and output limits. The Python suite parses the emitted
+text and compares all four trees with the translator output. The native
+[SPIN](spin.md#tests) and [NuSMV](nusmv.md) suites check properties and replay
+counterexamples with the pinned checkers.
