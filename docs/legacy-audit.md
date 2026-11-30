@@ -1,28 +1,28 @@
 # Legacy semantic audit
 
-Source and report audit: 2026-10-06, tracked tree
-`44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79`. Reference tests and
-[Java/C++ comparisons](../tests/semantics/README.md#java-differential-tests)
-check translation. NuSMV/SPIN runs and historical results remain unverified.
-The executable validation record below also identifies the untracked JAR tested.
+This audit compares the Java translator and patched checker interfaces at
+revision `44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79` with the C++ implementation.
+The main semantic difference is implication. It matters when interpreting
+formulas outside the efficient fragment. The [case-study results](case-study-resolution.md)
+compare the reported values on the original models.
 
 ## Operator audit
 
-[`evrostosSource.cpp`](../modules/evrostosSource.cpp) uses the default
-[`RLTL2LTLVisitor`](../modules/rltl2ltl/src/org/mpi_sws/rltl/visitors/RLTL2LTLVisitor.java),
-not the [`OptimizedRLTL2LTLVisitor`](../modules/rltl2ltl/src/org/mpi_sws/rltl/visitors/OptimizedRLTL2LTLVisitor.java)
+[`evrostosSource.cpp`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/evrostosSource.cpp) uses the default
+[`RLTL2LTLVisitor`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/rltl2ltl/src/org/mpi_sws/rltl/visitors/RLTL2LTLVisitor.java),
+not the [`OptimizedRLTL2LTLVisitor`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/rltl2ltl/src/org/mpi_sws/rltl/visitors/OptimizedRLTL2LTLVisitor.java)
 selected by `-O`. Here, GR-free means containing neither `rG` nor `rR`.
 
-| Operator | Default visitor | `-O` visitor | C++ behavior |
+| Operator | Default visitor | `-O` visitor | C++ translation |
 | --- | --- | --- | --- |
-| Atom | Replicated four times | Same | Preserve |
-| `&`, `\|` | Pointwise | Same | Preserve |
-| `!` | Replicates negation of first bit | Negates conjunction of bits unless GR-free | Preserve robust negation; equivalent on valid inputs |
-| `=>` | Pointwise; suffix-conjunction code commented out | Compares operand values unless both are GR-free | Suffix conjunctions for all formulas |
-| `rX`, `rF` | Pointwise | Same | Preserve |
-| `rG` | `G`, `FG`, `GF`, `F` | Same; marks operand non-GR-free | Preserve |
-| `rU` | Pointwise ordinary until | Throws `UnsupportedOperationException` | Preserve |
-| `rR` | Four-bit release rule | Throws `UnsupportedOperationException` | Preserve; not a robust-negation dual of until |
+| Atom | Replicated four times | Same | Same |
+| `&`, `\|` | Pointwise | Same | Same |
+| `!` | Replicates negation of first bit | Negates conjunction of bits unless GR-free | Negation of the first bit, replicated four times |
+| `=>` | Pointwise | Compares operand values unless both are GR-free | Suffix conjunctions for all formulas |
+| `rX`, `rF` | Pointwise | Same | Same |
+| `rG` | `G`, `FG`, `GF`, `F` | Same; marks operand non-GR-free | Same as default |
+| `rU` | Pointwise ordinary until | Throws `UnsupportedOperationException` | Same as default |
+| `rR` | Four-bit release rule | Throws `UnsupportedOperationException` | Four-bit release rule |
 
 Except for implication, the default rules match [rLTL semantics](semantics.md)
 when given correct operand bits. Incorrect implication bits can therefore spoil
@@ -70,15 +70,14 @@ cases. Wrapper scheduling is simulated; the wrapper is not executed.
 
 ## Parser and I/O boundaries
 
-The [JavaCC grammar](../modules/rltl2ltl/src/org/mpi_sws/rltl/parser/LTLParser.jj)
-accepts uppercase letters but no numeric truth constants, contrary to parts of
-the README. Implication binds more tightly than conjunction, and chains associate
+The [JavaCC grammar](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/rltl2ltl/src/org/mpi_sws/rltl/parser/LTLParser.jj)
+accepts uppercase letters in identifiers and rejects numeric truth constants. Implication binds more tightly than conjunction, and chains associate
 left. Tests compare accepted ASTs and rejected inputs between Java and C++.
 C++ returns `depth_limit` above its nesting/AST-height bound; Java accepts the
-tested over-bound inputs. Exact diagnostic text need not match.
+tested over-bound inputs.
 
-[`startupRoutine`](../modules/routines.cpp) reads the manifest filename from
-stdin, not `argv[1]`. Model paths are relative to the working directory.
+[`startupRoutine`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/routines.cpp) reads the manifest filename from
+standard input. Model paths are relative to the working directory.
 
 The wrapper uses shell commands and fixed files (`rLTLinput.txt`, `LTLoutput.txt`,
 `tempmodel.*`, `bitvalue.txt`, `pan`) without validating translator exit status
@@ -88,11 +87,10 @@ can corrupt identifiers containing `G`, `F`, or `R`. NuSMV queries start at
 property index zero, assuming no properties already exist in the model.
 
 Checker communication depends on patches in
-[`ltl.c`](../modules/NuSMV-2.6.0/NuSMV/code/nusmv/core/ltl/ltl.c) and
-[`pangen1.h`](../modules/Spin/Src/pangen1.h), not a supported upstream protocol.
-The SPIN patch exports a character derived from the error count. Search
-completion requires separate validation. Adapters need tests for errors,
-incomplete searches, property polarity, and resource limits. `modules/ltl_mc`
+[`ltl.c`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/NuSMV-2.6.0/NuSMV/code/nusmv/core/ltl/ltl.c) and
+[`pangen1.h`](https://github.com/janis10/evrostos/blob/44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79/modules/Spin/Src/pangen1.h), not a supported upstream protocol.
+The SPIN patch exports the error count. The wrapper interprets zero as a
+true bit, including when a depth bound has cut off the search. `modules/ltl_mc`
 is an older harness; the application uses `modules/evrostosSource.cpp`.
 
 ## Historical corpus
@@ -103,29 +101,23 @@ motivating example (1), and WBS (3). Tests check their transcription, formula
 order, and file references without running model checkers.
 
 - AAC abstract reuses the AAC formulas with an explicit abstract-model override.
-- The telephone manifest incorrectly names `aac_original.smv`. The candidate
-  replacement `telephone.smv` is inferred from the artifacts and needs confirmation.
-  The manifest is unchanged.
+- The telephone manifest incorrectly names `aac_original.smv`. The replay uses
+  `telephone.smv`, which defines the propositions in the formula list.
 - Older motivating-example reports contain suffix-conjoined implication strings;
   WBS uses pointwise queries. Use reported truth values for regression checks;
   translation strings, parentheses, formatting, dialect, timings, and generic
   `model.smv` labels vary between reports.
-- No expected model-checking results are recorded for the instructional NuSMV
-  and SPIN models. RERS is outside the audited corpus.
+- The instructional models have no archived reports. The end-to-end suite
+  also reads all 160 RERS entries directly from their reports.
 
 ## Executable validation record
 
-On 2026-10-07, all 22 CTest entries (18 GoogleTest cases and four Python suites)
-passed in Debug, Release, and ASan/UBSan builds on macOS ARM64 with AppleClang
-21.0.0, Python 3.14.6, GoogleTest 1.18.0, and Corretto JDK 11.0.32.1. The 20
-default entries passed without Java using a local GoogleTest source tree.
-The downloaded dependency configuration also passed; the library-only build
-required no GoogleTest, Java, or Python discovery or downloads.
-
-References were tested separately: classes compiled from unchanged repository
-sources, and the untracked `modules/rltl2ltl/rltl2ltl.jar`, SHA-256
+The October 2026 comparisons used macOS arm64, AppleClang 21.0.0, Python
+3.14.6, GoogleTest 1.18.0, and Corretto JDK 11.0.32.1. Debug, Release, and
+ASan/UBSan builds passed. Two independent runs used the archived Java sources
+and a compiled JAR with SHA-256
 `532511d48e2545ecec56b575351a3cb57e58e4cc350b191c66cad899e4d5be19`.
-Both runs reported:
+Both produced the following results.
 
 - 1,520 parser cases: 787 accepted with identical ASTs and 733 rejected by both
   parsers; 18 additional depth-boundary cases.
@@ -141,24 +133,46 @@ Both runs reported:
   malformed-input handling, unsupported operators, stdin/stdout, and file paths
   containing spaces; archive runs used the manifest entry point.
 
-No C++ discrepancy or sanitizer finding was observed. Validation covers the
-listed corpus, platform, and translator versions. Equivalence over all infinite
-traces, backend parity, other platforms, and other translator versions remain
-unverified. See
-[reproduction commands and comparison guards](../tests/semantics/README.md#java-differential-tests).
+The compiled C++ translator agreed with direct rLTL evaluation on this corpus.
 
-## Migration boundaries
+## Java differential tests
 
-The [C++ core](core.md) supplies translation, immutable ASTs, diagnostics, and
-[NuSMV/SPIN formula serialization](serialization.md) through a library API.
-Integration requires:
+The optional differential suite uses JDK 11+ and the audited Java sources.
+Extract them from local Git history into the build directory:
 
-1. Wrapper integration, with application I/O separate from translation and
-   formula serialization.
-2. Adapters for unmodified checkers: discovered/pinned executable versions,
-   argument arrays, isolated workspaces, diagnostics, timeouts, and typed outcomes.
-   Upgrade and reproduce the corpus one backend at a time.
-3. End-to-end tests before replacing the legacy build.
+```sh
+mkdir -p build/academic-reference
+git archive 44aa61f4fdbca7f8dbeaccb7e227575ecb0aef79 modules/rltl2ltl/src | tar -x -C build/academic-reference
+cmake -S . -B build/core-java -DCMAKE_BUILD_TYPE=Debug \
+  -DEVROSTOS_JAVA_REFERENCE_SOURCE_DIR="$PWD/build/academic-reference/modules/rltl2ltl/src" \
+  -DEVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS=ON
+cmake --build build/core-java --parallel
+ctest --test-dir build/core-java --output-on-failure
+```
 
-CMake builds the core and tests, not the legacy application or checkers. It
-downloads no checkers. The wrapper and vendored backends are unchanged.
+CMake compiles the archived sources and their generated parser under
+`build/core-java`. The comparison defaults to `OFF`.
+
+To override JDK discovery, pass
+`-DJava_JAVA_EXECUTABLE=/path/to/jdk/bin/java` and
+`-DJava_JAVAC_EXECUTABLE=/path/to/jdk/bin/javac` to CMake.
+
+`-DEVROSTOS_JAVA_REFERENCE_JAR=/absolute/path/to/rltl2ltl.jar` adds a separate
+run against an archive alongside the source run, each with its own classpath.
+`ctest --test-dir build/core-java -V -L java`
+shows the JVM version, reference path, SHA-256 (archive or class tree), and counters.
+
+The comparison suite checks parser acceptance and grouping, both translation
+visitors, and the translator’s command-line interface. The default visitor
+is compared bit by bit when every implication antecedent is free of `rG`
+and `rR`. An unrestricted outermost implication with guarded operands is
+compared by its scheduled result. The optimized visitor is compared on
+formulas without `rU` or `rR`. The suite also exercises the
+[known implication differences](#implication-unenforced-preconditions),
+parser depth limits, and unsupported operators.
+
+For formulas with up to two atoms, the suite checks all valuations and loop
+entries on lassos of one to three positions, plus 24 seeded lassos of four
+to twelve positions. This gives 252 traces for a two-atom formula. Larger
+historical alphabets use constant, singleton, alternating, and seeded traces.
+C++ results are compared with direct rLTL evaluation at every position.

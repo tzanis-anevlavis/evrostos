@@ -51,10 +51,11 @@ if (const auto* run = std::get_if<evrostos::backends::NuSmvVerification>(&result
 `verify` translates once and delegates bit ordering and early termination to
 the [core scheduler](verification.md). Translation errors return a `Diagnostic`
 before model access. `check(model, property)` accepts a single LTL root.
-Each verification reads one source snapshot. Later bits reuse totality and fair-execution
-results from a completed check on that snapshot. Each attempted bit receives its
-own limits, workspace, and LTL query. For a list, the CLI binds a
-`NuSmvModelSession` to the model and reuses that snapshot across formulas in input order.
+NuSMV reads the same model contents for every bit in a verification. Once
+totality and the existence of a fair execution have been determined for that
+model, later queries reuse those answers. Each bit still has its own property
+check, workspace, and limits. For a formula list, the CLI keeps one
+`NuSmvModelSession` for the entire batch.
 
 The adapter copies a self-contained SMV source file into the workspace and
 runs NuSMV with initialization files disabled. Dynamic BDD variable reordering
@@ -95,7 +96,8 @@ argument vectors, exit status, signal, bounded stdout/stderr and diagnostics.
 Model paths, executable paths and workspace parents must be absolute. The
 adapter expects trusted models and executables.
 
-The default deadline is 60 seconds per property. Model input and combined
+The C++ adapter defaults to 60 seconds per property. The [CLI](verify.md)
+sets a default of 300 seconds per bit. Model input and combined
 stdout/stderr per command default to 4 MiB each. Accepted limits are up to 24
 hours and 256 MiB respectively, with positive minima. Formula text also has to
 fit the checker's 65,536-byte command-line buffer with its command, quotes,

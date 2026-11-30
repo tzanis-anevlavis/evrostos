@@ -37,7 +37,6 @@ is retained in the downloaded source.
 For an offline build, set `FETCHCONTENT_SOURCE_DIR_SPIN_SOURCE` to an extracted
 copy of that revision, and `FETCHCONTENT_SOURCE_DIR_GOOGLETEST` to GoogleTest
 1.18.0 when building tests. Source overrides bypass archive checksum validation.
-The vendored checker under `modules/Spin` and the Makefile application are unchanged.
 
 ## API
 
@@ -91,7 +90,7 @@ Preprocessing uses the copied filename, so `__FILE__` reflects the workspace.
 Diagnostics refer to the preprocessed model. Extra include paths, macro-definition
 options, and arbitrary checker/compiler flags are not exposed.
 
-The execution stages are:
+Each property check runs the following commands.
 
 1. Check the SPIN version and preprocess the model/property.
 2. Generate `pan.c` with `spin -P/bin/cat -o3 -a model.pml`.
@@ -143,9 +142,12 @@ zero is the selected claim. Acceptance-cycle counterexamples require cycle
 markers in the trail and replay. A counterexample can establish `violated` after
 a depth warning; a zero-error incomplete search cannot establish `holds`.
 
-Defaults are a shared 60-second subprocess deadline, depth 100,000, initial hash table exponent 18, verifier
-memory limit 256 MiB, combined stdout/stderr limit 4 MiB per command, model-input
-limit 4 MiB, trail-read limit 4 MiB, and the serializer's 1 MiB formula limit.
+The C++ adapter gives the subprocesses for one bit a shared 60-second
+deadline. The [CLI](verify.md) sets a default of 300 seconds per bit. The
+default search depth is 100,000 transitions, the initial hash table exponent
+is 18, and the verifier memory limit is 256 MiB. The defaults allow 4 MiB
+each for model input, combined output per command, and the trail, and 1 MiB
+for the serialized formula.
 The trail-read limit uses `max_output_bytes`. Depth counts verifier transitions,
 including claim steps. `MEMLIM` bounds SPIN's verifier allocator, not the compiler
 or total pipeline memory. A deadline or output limit terminates the subprocess
@@ -167,7 +169,6 @@ resource limits. Process tests cover stream bounds, signals, launch errors,
 deadlines, descendant cleanup, and argument handling. Output-protocol tests
 reject malformed summaries and missing or inconsistent counterexample evidence.
 
-The real-checker suite establishes SPIN parser acceptance for these fixtures.
 With both backends enabled, the [NuSMV suite](nusmv.md) compares robust values
 on deterministic models with the same infinite sequence of labels.
 `EVROSTOS_ENABLE_SANITIZERS` instruments the Evrostos C++ targets, not upstream

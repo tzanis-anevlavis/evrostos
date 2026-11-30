@@ -18,10 +18,8 @@ strongest to weakest. The scheduler checks `b4`, `b3`, `b2`, then `b1`:
 - `inconclusive` and `execution_error` leave truth unresolved. Checking continues
   because a proof of a stronger bit can resolve a failed weaker query.
 
-Each bit is attempted at most once. Identical roots are not deduplicated, and
-there are no retries. Once a false bit is found, remaining stronger queries
-cannot refine the result. Implication is translated before checking; operand
-values are never aggregated separately.
+The scheduler attempts each bit at most once, even when bits share an LTL
+root. It translates implication before aggregating values across executions.
 
 `Verification::lower_bound` and `upper_bound` delimit the legal robust values
 consistent with completed evidence. `exact_value()` returns a `RobustValue` only
@@ -38,8 +36,8 @@ without replacing recorded failures or adding synthetic checker outcomes.
 
 For example, an error on `b4`, a proof of `b3`, and a counterexample to `b2`
 determine `0011`; `b1` is not checked and the `b4` error remains recorded.
-An incomplete `b4` followed by a counterexample to `b3` instead leaves the
-interval `[0000, 0001]`.
+If `b4` is inconclusive and `b3` is violated, the possible values are
+`{0000, 0001}`.
 
 ## Core interface
 
@@ -95,7 +93,7 @@ commands, workspaces, and counterexample trails. An exact value may coexist with
 a failed query whose bit was resolved by other evidence.
 
 The model and included files must remain unchanged throughout the call. Each
-attempt uses the existing single-property pipeline and its own workspace.
+bit check uses its own workspace.
 `SpinOptions` limits apply separately to each property: up to four subprocess
 deadlines and four verifier generations per call. There is no additional overall
 deadline or shared artifact quota. Workspace cleanup remains the caller's
