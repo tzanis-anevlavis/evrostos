@@ -267,7 +267,7 @@ TEST_F(NuSmv, RejectsInvalidPathsLimitsAndInput) {
     EXPECT_EQ(evrostos::backends::NuSmvBackend(invalid).check(model, property("p")).outcome,
               evrostos::backends::CheckOutcome::execution_error);
     for (const auto limit : {std::chrono::milliseconds(0), std::chrono::milliseconds(-1),
-                             std::chrono::milliseconds(std::chrono::hours(25))}) {
+                             std::chrono::milliseconds::max()}) {
         invalid = options;
         invalid.timeout = limit;
         EXPECT_TRUE(evrostos::backends::NuSmvBackend(invalid).check(model, property("p")).workspace.empty());

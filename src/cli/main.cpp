@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "output.hpp"
 #include "backend_arguments.hpp"
+#include "backends/detail/process.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <system_error>
@@ -33,8 +35,9 @@ struct Options {
     std::optional<std::size_t> selected_bit;
 };
 
-int positive_integer(const std::string& value, std::string_view option, int maximum) {
-    int number = 0;
+template<typename Integer>
+Integer positive_integer(const std::string& value, std::string_view option, Integer maximum) {
+    Integer number = 0;
     const auto end = value.data() + value.size();
     const auto parsed = std::from_chars(value.data(), end, number);
     if ((parsed.ec != std::errc{}) || (parsed.ptr != end) || (number <= 0) || (number > maximum)) {
@@ -87,12 +90,16 @@ Options parse_options(int argc, char** argv) {
     }
     const auto& backend = values.at("--backend");
     auto arguments = evrostos::cli::parse_backend_arguments(backend, std::move(groups));
-    const int seconds = values.contains("--timeout-s")
-        ? positive_integer(values.at("--timeout-s"), "--timeout-s", 86400) : 300;
+    const auto max_timeout = evrostos::backends::detail::maximum_timeout(std::chrono::steady_clock::now());
+    const auto seconds = values.contains("--timeout-s")
+        ? positive_integer(values.at("--timeout-s"), "--timeout-s",
+                           std::chrono::duration_cast<std::chrono::seconds>(max_timeout).count()) : 300;
     if (values.contains("--max-output-mib")) {
-        const int mib = positive_integer(values.at("--max-output-mib"), "--max-output-mib", 256);
+        constexpr std::size_t bytes_per_mib = 1024 * 1024;
+        const auto mib = positive_integer(values.at("--max-output-mib"), "--max-output-mib",
+                                          std::numeric_limits<std::size_t>::max() / bytes_per_mib);
         std::visit([mib](auto& options) {
-            options.max_output_bytes = static_cast<std::size_t>(mib) * 1024 * 1024;
+            options.max_output_bytes = mib * bytes_per_mib;
         }, arguments.options);
     }
     std::variant<std::string, fs::path> formulas;

@@ -152,8 +152,8 @@ or total pipeline memory. A deadline or output limit terminates the subprocess
 group. Serialization and local file I/O are synchronous; generated-file disk usage
 has no separate quota.
 
-Accepted option ranges are: timeout `(0, 24 hours]`, depth `[2, 10,000,000]`,
-memory `[1, 65,536]` MiB, and model/output byte limits `(0, 256 MiB]`.
+Depth takes a signed integer of at least two. Verifier memory takes a positive signed integer. Model and output limits
+use positive byte counts. The timeout must fit the monotonic clock deadline.
 The serialization limit follows the [serializer contract](serialization.md#diagnostics-and-bounds).
 
 ## Tests

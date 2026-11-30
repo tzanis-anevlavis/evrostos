@@ -101,11 +101,7 @@ void validate_options(const NuSmvOptions& options, const std::filesystem::path& 
         || !valid_path(model)) {
         throw InputError("tool, workspace parent, and model paths must be absolute and contain no NUL");
     }
-    const auto valid_byte_limit = [](std::size_t bytes) {
-        return (bytes > 0) && (bytes <= (256 * 1024 * 1024));
-    };
-    if ((options.timeout.count() <= 0) || (options.timeout > std::chrono::hours(24))
-        || (options.partition_threshold < 1) || !valid_byte_limit(options.max_model_bytes) || !valid_byte_limit(options.max_output_bytes)) {
+    if ((options.partition_threshold < 1) || (options.max_model_bytes == 0) || (options.max_output_bytes == 0)) {
         throw InputError("invalid NuSMV resource limits");
     }
     if (!std::filesystem::is_directory(options.workspace_parent)) {
@@ -162,7 +158,12 @@ NuSmvResult NuSmvModelSession::check(const SharedPtrLtlNode& property) {
     NuSmvResult result;
     try {
         validate_options(options_, model_);
-        const auto deadline = std::chrono::steady_clock::now() + options_.timeout;
+        const auto now = std::chrono::steady_clock::now();
+        if ((options_.timeout <= std::chrono::milliseconds::zero())
+            || (options_.timeout > detail::maximum_timeout(now))) {
+            throw InputError("timeout must be positive and fit the monotonic clock deadline");
+        }
+        const auto deadline = now + options_.timeout;
         const SerializationLimits limits{
             std::min(options_.serialization_limits.max_output_bytes, max_query_formula_bytes)};
         auto serialized = serialize_nusmv(property, limits);

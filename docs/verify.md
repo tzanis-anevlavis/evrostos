@@ -19,7 +19,7 @@ build/verify/bin/evrostos verify --backend nusmv --model model.smv --formula-lis
 Use `--formula` for one rLTL expression or `--formula-list` to check several
 independently on the same model. Relative paths resolve from
 the current directory. `--timeout-s N` gives each attempted LTL bit check its
-own deadline, including replay. It accepts whole seconds from 1 to 86400 and
+own deadline, including replay. It accepts positive whole seconds that fit the monotonic clock deadline and
 defaults to 300 seconds (5 minutes) per bit. Backend-only builds can set
 `EVROSTOS_BUILD_CLI=OFF`.
 
@@ -54,10 +54,10 @@ after `--backend` and apply to every attempted bit of every formula in the run.
 
 | Backend | Stage | Supported arguments | Default |
 | --- | --- | --- | --- |
-| SPIN | `compile` | `-DMEMLIM=N` limits the generated verifier's allocator to N MiB (1–65,536). | `-DMEMLIM=256` |
+| SPIN | `compile` | `-DMEMLIM=N` limits the generated verifier's allocator to N MiB (positive signed integer). | `-DMEMLIM=256` |
 | SPIN | `compile` | `-O0` or `-O2` selects the C compiler optimization level for the generated verifier. | `-O0` |
 | SPIN | `compile` | `-DCOLLAPSE` compresses repeated state-vector components. `-DMA=N` uses a minimized automaton with a fixed encoding width (2–1023 bytes). `-DMA` and `-DMA=1` select 100 bytes. | Full-state hash table |
-| SPIN | `search` | `-mN` sets maximum search depth (2–10,000,000). `-wN` sets the initial hash table size to 2^N buckets (N from 2 to 27). | `-m100000 -w18` |
+| SPIN | `search` | `-mN` sets maximum search depth (signed integer of at least two). `-wN` sets the initial hash table size to 2^N buckets (2–59 on 64-bit builds, 2–27 on 32-bit builds). | `-m100000 -w18` |
 | SPIN | `replay` | `-v` requests verbose output from the generated verifier. | Compact replay |
 | NuSMV | `check` | `-df` skips reachable-state precomputation. Full-model LTL checks and counterexample replay still run. | NuSMV default |
 | NuSMV | `check` | `-thresh N` sets the BDD conjunctive partition threshold (positive signed 32-bit integer). | `-thresh 1000` |
@@ -76,7 +76,7 @@ errors (exit 2) before verification starts. The adapter selects each translated
 property and controls the search mode and replay protocol. Both SPIN replay formats validate the witness.
 
 `--max-output-mib N` sets the combined stdout and stderr limit for each checker
-command (1–256 MiB, default 4). For SPIN this also bounds the trail read before
+command in positive whole MiB (default 4). For SPIN this also bounds the trail read before
 replay. Increase it when a valid counterexample exceeds the default. The JSON
 report records the effective byte limit in `backend_configuration.max_output_bytes`.
 

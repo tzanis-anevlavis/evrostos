@@ -96,8 +96,8 @@ Model paths, executable paths and workspace parents must be absolute. The
 adapter expects trusted models and executables.
 
 The default deadline is 60 seconds per property. Model input and combined
-stdout/stderr per command default to 4 MiB each. Accepted limits are up to 24
-hours and 256 MiB respectively, with positive minima. Formula text also has to
+stdout/stderr per command default to 4 MiB each. Byte limits must be positive.
+The timeout must be positive and fit the monotonic clock deadline. Formula text also has to
 fit the checker's 65,536-byte command-line buffer with its command, quotes,
 newline and terminating NUL. Memory and workspace disk usage have no separate quota.
 
