@@ -152,18 +152,13 @@ void validate_options(const SpinOptions& options, const std::filesystem::path& m
         || !valid_path(options.workspace_parent) || !valid_path(model)) {
         throw InputError("tool, workspace parent, and model paths must be absolute and contain no NUL");
     }
-    // Bound deadline arithmetic, generated numeric flags, and captured inputs
-    // before creating artifacts or launching tools.
-    if ((options.timeout.count() <= 0) || (options.timeout > std::chrono::hours(24))
-        || (options.max_depth < SpinOptions::min_depth) || (options.max_depth > SpinOptions::max_supported_depth)
+    if ((options.max_depth < SpinOptions::min_depth) || (options.max_depth > SpinOptions::max_supported_depth)
         || (options.hash_bits < SpinOptions::min_hash_bits) || (options.hash_bits > SpinOptions::max_hash_bits)
         || (options.automaton_bytes.has_value() && ((*options.automaton_bytes < 2)
             || (*options.automaton_bytes > SpinOptions::max_automaton_bytes)))
         || (options.memory_megabytes < SpinOptions::min_memory_megabytes)
         || (options.memory_megabytes > SpinOptions::max_memory_megabytes)
-        || (options.max_output_bytes == 0) || (options.max_model_bytes == 0)
-        || (options.max_model_bytes > (256 * 1024 * 1024))
-        || (options.max_output_bytes > (256 * 1024 * 1024))) {
+        || (options.max_output_bytes == 0) || (options.max_model_bytes == 0)) {
         throw InputError("invalid SPIN resource limits");
     }
     if (!std::filesystem::is_directory(options.workspace_parent)) {
@@ -225,7 +220,12 @@ SpinResult SpinBackend::check(const std::filesystem::path& model,
     try {
         // Reject invalid paths, limits, and formulas before creating a workspace.
         validate_options(options_, model);
-        const auto deadline = std::chrono::steady_clock::now() + options_.timeout;
+        const auto now = std::chrono::steady_clock::now();
+        if ((options_.timeout <= std::chrono::milliseconds::zero())
+            || (options_.timeout > detail::maximum_timeout(now))) {
+            throw InputError("timeout must be positive and fit the monotonic clock deadline");
+        }
+        const auto deadline = now + options_.timeout;
         auto serialized = serialize_spin(property, {.allow_next = options_.allow_next},
                                                 options_.serialization_limits);
         if (const auto* error = std::get_if<SerializationDiagnostic>(&serialized)) {

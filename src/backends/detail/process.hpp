@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -8,6 +9,14 @@
 #include <vector>
 
 namespace evrostos::backends::detail {
+
+// Bound the conversion from milliseconds to clock ticks and addition to now.
+inline std::chrono::milliseconds maximum_timeout(std::chrono::steady_clock::time_point now) {
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = now.time_since_epoch();
+    const auto available = Clock::duration::max() - std::max(elapsed, Clock::duration::zero());
+    return std::chrono::duration_cast<std::chrono::milliseconds>(available);
+}
 
 // Process-level outcomes only; the backend interprets tool output separately.
 // A normal exit may have a nonzero exit_code, including 127.

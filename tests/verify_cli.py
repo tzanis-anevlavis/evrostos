@@ -395,14 +395,14 @@ class VerifyCli(unittest.TestCase):
     def test_invalid_backend_arguments_fail_before_verification(self):
         bad = [[], ["unknown", "-v"], ["--output", "file"]]
         if BACKEND == "spin":
-            bad += [["compile", "-DMEMLIM="], ["compile", "-DMEMLIM=0"], ["compile", "-DMEMLIM=65537"],
+            bad += [["compile", "-DMEMLIM="], ["compile", "-DMEMLIM=0"], ["compile", "-DMEMLIM=2147483648"],
                     ["compile", "-DMEMLIM=7x"], ["compile", "-DBITSTATE"], ["search", "-DMEMLIM=512"],
                     ["compile", "-DMA="], ["compile", "-DMA=0"], ["compile", "-DMA=1024"],
                     ["compile", "-DMA=16x"], ["compile", "-DMA=8", "-DMA=16"],
                     ["compile", "-O1"], ["compile", "-O0", "-O2"], ["search", "-DCOLLAPSE"],
                     ["compile", "-DMEMLIM=256", "--backend-args", "compile", "-DMEMLIM=512"],
                     ["search"], ["search", "-N", "other"], ["search", "-f"], ["replay", "-w20"],
-                    ["search", "-w28"], ["search", "-m1"], ["search", "-m10000001"],
+                    ["search", "-w64"], ["search", "-m1"], ["search", "-m2147483648"],
                     ["search", "-w20", "--backend-args", "search", "-w19"], ["search", "-w18 -m100"]]
         else:
             bad += [["search", "-w20"], ["check", "-source", "other"], ["check", "-thresh"],
@@ -445,7 +445,7 @@ class VerifyCli(unittest.TestCase):
             self.assertIn("MA too small", check["command"]["stdout"])
 
     def test_invalid_output_bound_creates_no_report(self):
-        for operand in ("0", "257", "-1", "1.5", "4MiB"):
+        for operand in ("0", str(1 << 64), "-1", "1.5", "4MiB"):
             with self.subTest(operand=operand):
                 run = self.run_cli("p", "--max-output-mib", operand)
                 self.assertEqual(run.returncode, 2)
@@ -482,8 +482,8 @@ class VerifyCli(unittest.TestCase):
         for check in report["checks"]:
             self.assertEqual((check["stage"], check["outcome"]), ("search", "inconclusive"))
             self.assertIn("reached -DMEMLIM bound", check["command"]["stdout"])
-        # The largest accepted limit still allocates only what the model needs.
-        raised = self.run_cli("p", "--backend-args", "compile", "-DMEMLIM=65536")
+        # A large memory budget still allocates only what the model needs.
+        raised = self.run_cli("p", "--backend-args", "compile", "-DMEMLIM=65537")
         self.assertEqual(raised.returncode, 0, raised.stderr + raised.stdout)
         self.assertEqual(self.read_report()["value"], "1111")
 
@@ -503,6 +503,28 @@ class VerifyCli(unittest.TestCase):
         for check in unfinished:
             self.assertIn("max search depth too small", check["command"]["stdout"])
 
+    def test_large_resource_budgets(self):
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        run = self.run_cli("p", "--bit", "b1", "--timeout-s", "90000", "--max-output-mib", "257")
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        report = self.read_report()
+        self.assertEqual(report["status"], "holds")
+        self.assertEqual(report["backend_configuration"]["max_output_bytes"], 257 * 1024 * 1024)
+
+    @unittest.skipUnless(BACKEND == "spin", "checks native search arguments")
+    def test_large_search_arguments_reach_pan(self):
+        # Force an allocator cutoff before pan allocates the large stack or table.
+        self.model.write_text(model_source("TRUE", "TRUE"))
+        width = "-w28" if sys.maxsize > 2**32 else "-w27"
+        run = self.run_cli("p", "--bit", "b1", "--backend-args", "compile", "-DMEMLIM=1",
+                           "--backend-args", "search", "-m20000000", width)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        report = self.read_report()
+        self.assertEqual(report["backend_configuration"]["effective"]["search"][-2:], ["-m20000000", width])
+        check, = report["checks"]
+        self.assertEqual((check["stage"], check["outcome"]), ("search", "inconclusive"))
+        self.assertIn("reached -DMEMLIM bound", check["command"]["stdout"])
+
     def test_timeout_seconds(self):
         self.model.write_text(model_source("FALSE", "FALSE"))
         for seconds in ("1", "86400"):
@@ -512,7 +534,7 @@ class VerifyCli(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("Report:", result.stdout)
                 self.assertIn("line", self.read_report()["diagnostic"])
-        for seconds in ("-1", "0", "1.5", "86401"):
+        for seconds in ("-1", "0", "1.5", str(1 << 63)):
             with self.subTest(seconds=seconds):
                 result = self.run_cli("p", "--timeout-s", seconds)
                 self.assertEqual(result.returncode, 2)

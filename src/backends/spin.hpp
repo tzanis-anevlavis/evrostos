@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,13 +49,15 @@ struct SpinOptions {
     static constexpr unsigned int default_automaton_bytes = 100;
 
     static constexpr unsigned int min_depth = 2;
-    static constexpr unsigned int max_supported_depth = 10000000;
+    // pan parses -m with atoi and prints MEMLIM as a signed integer.
+    static constexpr unsigned int max_supported_depth = std::numeric_limits<int>::max();
     static constexpr unsigned int min_hash_bits = 2;
-    // The generated full-state verifier supports this range on 32- and 64-bit hosts.
-    static constexpr unsigned int max_hash_bits = 27;
+    // pan caps 32-bit builds at 27. On 64-bit builds, 2^N pointers must
+    // fit its signed long allocator counters (eight bytes per pointer).
+    static constexpr unsigned int max_hash_bits = (sizeof(long) == 4) ? 27 : 59;
 
     static constexpr unsigned int min_memory_megabytes = 1;
-    static constexpr unsigned int max_memory_megabytes = 65536;
+    static constexpr unsigned int max_memory_megabytes = std::numeric_limits<int>::max();
 
     std::vector<std::string> compile_arguments() const;
     std::vector<std::string> search_arguments() const;
