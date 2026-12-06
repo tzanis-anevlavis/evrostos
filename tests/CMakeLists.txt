@@ -31,6 +31,25 @@ if(TARGET evrostos_cli)
             set_tests_properties(cli.verify_${backend} PROPERTIES TIMEOUT 180 LABELS "integration;cli")
         endif()
     endforeach()
+
+    add_test(NAME case_study.reference COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_case_studies.py")
+    set_tests_properties(case_study.reference PROPERTIES TIMEOUT 30 LABELS "unit;case_study")
+
+    function(evrostos_case_study study timeout)
+        add_test(NAME case_study.${study} COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/case_studies.py" "$<TARGET_FILE:evrostos_cli>" --case ${study})
+        set_tests_properties(case_study.${study} PROPERTIES TIMEOUT ${timeout} LABELS "integration;case_study")
+    endfunction()
+    if(TARGET evrostos_spin)
+        evrostos_case_study(train 180)
+        evrostos_case_study(rers16-101 300)
+    endif()
+    if(TARGET evrostos_nusmv)
+        evrostos_case_study(wbs 180)
+        # Allow all four 300-second bit deadlines to produce a report on failure.
+        evrostos_case_study(motivating-example 1260)
+    endif()
 endif()
 
 gtest_discover_tests(core_test
@@ -63,9 +82,17 @@ add_test(NAME core.semantic_integration
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/semantics/cpp_integration.py"
             "$<TARGET_FILE:translation_test_driver>")
 set_tests_properties(semantics.reference core.semantic_integration PROPERTIES TIMEOUT 60)
+# A backend build also checks the offline keyword fixture against its pinned lexer.
+set(lexer_sources)
+if(EVROSTOS_ENABLE_NUSMV)
+    list(APPEND lexer_sources --nusmv-parser "${nusmv_source_SOURCE_DIR}/code/nusmv/core/parser")
+endif()
+if(EVROSTOS_ENABLE_SPIN)
+    list(APPEND lexer_sources --spin-lexer "${spin_source_SOURCE_DIR}/Src/spinlex.c")
+endif()
 add_test(NAME backends.serialization_integration
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/semantics/serialization_integration.py"
-            "$<TARGET_FILE:translation_test_driver>")
+            "$<TARGET_FILE:translation_test_driver>" ${lexer_sources})
 set_tests_properties(backends.serialization_integration PROPERTIES TIMEOUT 120 LABELS "serialization")
 
 if(EVROSTOS_ENABLE_SPIN OR EVROSTOS_ENABLE_NUSMV)
@@ -136,16 +163,21 @@ if(EVROSTOS_ENABLE_NUSMV)
         PROPERTIES TIMEOUT 120 LABELS "integration;nusmv")
 endif()
 
-option(EVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS "Test against the repository's Java translator" OFF)
+option(EVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS "Compare with an archived Java translator" OFF)
 set(EVROSTOS_JAVA_REFERENCE_JAR "" CACHE FILEPATH "Optional additional Java translator JAR to test")
 
+set(EVROSTOS_JAVA_REFERENCE_SOURCE_DIR "" CACHE PATH "Archived rltl2ltl/src directory for differential tests")
+
 if(EVROSTOS_ENABLE_JAVA_DIFFERENTIAL_TESTS)
+    if(NOT EXISTS "${EVROSTOS_JAVA_REFERENCE_SOURCE_DIR}/org/mpi_sws/rltl/parser/LTLParser.java")
+        message(FATAL_ERROR "Set EVROSTOS_JAVA_REFERENCE_SOURCE_DIR to the archived rltl2ltl/src directory")
+    endif()
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
     set(java_classes "${CMAKE_CURRENT_BINARY_DIR}/java-reference/classes")
     set(java_bridge "${CMAKE_CURRENT_BINARY_DIR}/java-reference/bridge")
     file(GLOB_RECURSE java_sources CONFIGURE_DEPENDS
-        "${PROJECT_SOURCE_DIR}/modules/rltl2ltl/src/*.java")
-    # Compile checked-in generated parser sources, without running JavaCC or Ant.
+        "${EVROSTOS_JAVA_REFERENCE_SOURCE_DIR}/*.java")
+    # Compile the archived generated parser sources, without running JavaCC or Ant.
     add_custom_command(
         OUTPUT "${java_classes}/compiled.stamp"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${java_classes}"

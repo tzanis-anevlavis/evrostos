@@ -18,10 +18,8 @@ strongest to weakest. The scheduler checks `b4`, `b3`, `b2`, then `b1`:
 - `inconclusive` and `execution_error` leave truth unresolved. Checking continues
   because a proof of a stronger bit can resolve a failed weaker query.
 
-Each bit is attempted at most once. Identical roots are not deduplicated, and
-there are no retries. Once a false bit is found, remaining stronger queries
-cannot refine the result. Implication is translated before checking; operand
-values are never aggregated separately.
+The scheduler attempts each bit at most once, even when bits share an LTL
+root. It translates implication before aggregating values across executions.
 
 `Verification::lower_bound` and `upper_bound` delimit the legal robust values
 consistent with completed evidence. `exact_value()` returns a `RobustValue` only
@@ -38,8 +36,8 @@ without replacing recorded failures or adding synthetic checker outcomes.
 
 For example, an error on `b4`, a proof of `b3`, and a counterexample to `b2`
 determine `0011`; `b1` is not checked and the `b4` error remains recorded.
-An incomplete `b4` followed by a counterexample to `b3` instead leaves the
-interval `[0000, 0001]`.
+If `b4` is inconclusive and `b3` is violated, the possible values are
+`{0000, 0001}`.
 
 ## Core interface
 
@@ -68,42 +66,14 @@ third argument supplies `TranslationLimits`. An invalid outcome enum also throws
 Operational checker failures are returned as outcomes to retain completed
 evidence. The callback is invoked synchronously and is not retained.
 
-## SPIN interface
+## Native backends
 
-```cpp
-#include "backends/spin.hpp"
-
-evrostos::backends::SpinOptions options;
-options.executable = "/absolute/path/to/build/spin-debug/spin";
-options.c_compiler = "/usr/bin/cc";
-options.workspace_parent = "/absolute/path/to/existing/runs";
-evrostos::backends::SpinBackend backend(options);
-
-auto result = backend.verify("/absolute/path/to/model.pml", "rG p");
-if (const auto* error = std::get_if<evrostos::Diagnostic>(&result)) {
-    // Handle the translation diagnostic.
-} else {
-    const auto& verification = std::get<evrostos::backends::SpinVerification>(result);
-    const auto value = verification.summary.exact_value();
-    // Inspect value or bounds, and verification.checks for per-bit evidence.
-}
-```
-
-`SpinVerification::summary` is the backend-independent result. `checks` contains
-an optional `SpinResult` for each bit in `b1..b4` order, retaining diagnostics,
-commands, workspaces, and counterexample trails. An exact value may coexist with
-a failed query whose bit was resolved by other evidence.
-
-The model and included files must remain unchanged throughout the call. Each
-attempt uses the existing single-property pipeline and its own workspace.
-`SpinOptions` limits apply separately to each property: up to four subprocess
-deadlines and four verifier generations per call. There is no additional overall
-deadline or shared artifact quota. Workspace cleanup remains the caller's
-responsibility. Translation diagnostics occur before model or tool validation.
-
-SPIN extends terminal executions by stuttering and uses no weak fairness.
-NuSMV quantifies over fair infinite executions from the model's initial states.
-The two backends can therefore assign different values to models that deadlock.
+The [SPIN](spin.md#api) and [NuSMV](nusmv.md#checking-a-model) adapters expose
+the same five-valued summary and retain the native evidence for each attempted
+bit. They differ in which executions they check. SPIN extends a deadlock by
+repeating its final state and uses no weak fairness. NuSMV checks fair
+infinite executions from initial states. Models with deadlocks can therefore
+give different results.
 
 ## Tests
 
@@ -114,9 +84,3 @@ callback errors, and concurrent calls without a model checker.
 Algebra tests cover all 25 ordered pairs and the bounded distributive lattice
 laws over all five elements, including every triple for associativity and
 distributivity.
-
-Native SPIN tests cover all five robust values, nested implication, release,
-default and disabled `X`, early termination, retained per-bit artifacts, tool
-and output-limit failures, translation diagnostics, and concurrent verification.
-Mixed serialization failures and native checker evidence exercise both exact
-values and partial bounds while retaining the failed queries.
