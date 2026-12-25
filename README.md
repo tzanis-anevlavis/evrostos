@@ -41,6 +41,31 @@ See the [CLI guide](docs/verify.md) for a combined build, runtime arguments,
 and the report format. The backend guides cover [NuSMV 2.7.1](docs/nusmv.md)
 and [SPIN 6.5.2](docs/spin.md).
 
+## Verified translation in Lean
+
+Evrostos translates one rLTL formula into four LTL formulas. For example,
+`rG p` gives `G p`, `F G p`, `G F p` and `F p`. The
+[Lean proof](formal/README.md#translation-correctness) establishes that on
+every infinite word, each formula holds exactly when the corresponding bit
+of the five-valued rLTL result is true.
+
+**C++ is the default translator**, even when Lean is installed. To run the
+same train example with Lean, install [Elan](https://lean-lang.org/install/)
+and Git, then use the SPIN build above.
+
+```sh
+(cd formal && lake --wfail build lean_translate)
+export EVROSTOS_LEAN_TRANSLATOR="$PWD/formal/.lake/build/bin/lean_translate"
+build/verify/bin/evrostos verify --translator lean --backend spin \
+  --model case_studies/instructional_example/train.pml --formula 'rG rF (q & r)' \
+  --output build/verify/train-lean.json
+```
+
+This also returns `0000`. Both translators use the C++ parser and the same
+[verification pipeline](docs/verification.md). The proof covers the Lean
+translation on words. [Differential tests](tests/semantics/README.md#differential-testing-against-lean)
+compare the C++ and Lean outputs on a finite corpus.
+
 ## Library and guides
 
  - The [rLTL grammar and semantics](docs/semantics.md) define the operators and

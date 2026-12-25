@@ -4,8 +4,10 @@
 // differential suites should move to GoogleTest, replacing this JSON bridge.
 #include "evrostos.hpp"
 #include "detail/parser.hpp"
+#include "detail/translator.hpp"
 #include "backends/serialization.hpp"
 
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -188,6 +190,27 @@ void serialization_json(const evrostos::Translation& translation, std::string_vi
     std::cout << "]}\n";
 }
 
+// Measure the same two calls as Evrostos::translate separately. Each valid
+// source yields its parsed tree, its four-root DAG and three elapsed times.
+void translate_record(std::string_view source, const evrostos::TranslationLimits& limits) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const auto parsed = evrostos::detail::parse(source, limits);
+    const auto parsed_at = Clock::now();
+    const auto result = evrostos::detail::translate(parsed, source, limits);
+    const auto translated_at = Clock::now();
+    rltl_json(parsed);
+    std::cout << '\n';
+    DagJson{}.write(result);
+    const auto written_at = Clock::now();
+
+    using std::chrono::duration_cast;
+    using std::chrono::nanoseconds;
+    std::cout << '[' << duration_cast<nanoseconds>(parsed_at - start).count() << ','
+              << duration_cast<nanoseconds>(translated_at - parsed_at).count() << ','
+              << duration_cast<nanoseconds>(written_at - translated_at).count() << "]\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -195,6 +218,21 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::string_view mode = argv[1];
+    if (mode == "batch") {
+        std::ios::sync_with_stdio(false);
+        std::cin.tie(nullptr);
+        const evrostos::TranslationLimits limits;
+        std::string source;
+        try {
+            while (std::getline(std::cin, source)) {
+                translate_record(source, limits);
+            }
+        } catch (const evrostos::detail::Failure& failure) {
+            error_json(failure.diagnostic);
+            return 1;
+        }
+        return (std::cin.bad() || !std::cout) ? 2 : 0;
+    }
     if ((mode != "parse") && (mode != "translate") && (mode != "serialize-nusmv")
         && (mode != "serialize-spin") && (mode != "serialize-spin-next")) {
         return 2;

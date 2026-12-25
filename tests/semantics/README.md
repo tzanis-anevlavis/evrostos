@@ -96,3 +96,78 @@ ctest --test-dir build/core-java --output-on-failure
 The test compares parser behavior and translations across traces. See
 [rLTL translation semantics](../../docs/semantics.md#archived-java-comparison)
 for the implication difference that motivates the comparison.
+
+## Differential testing against Lean
+
+Build the [Lean translator](../../formal/README.md) separately and pass its path to CMake to register the optional test.
+
+```sh
+(cd formal && lake --wfail build lean_translate && lake --wfail test)
+cmake -S . -B build/lean-check -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release \
+  -DEVROSTOS_LEAN_TRANSLATOR="$PWD/formal/.lake/build/bin/lean_translate"
+cmake --build build/lean-check --target translation_test_driver
+ctest --test-dir build/lean-check -R core.lean_differential --output-on-failure
+```
+
+Rebuild the executable after changes to Lean. An empty `EVROSTOS_LEAN_TRANSLATOR` disables the comparison.
+The Python harness uses the standard library and runs without a JVM or model checker.
+
+For a CLI build with at least one backend, enable `BUILD_TESTING` and set
+the same CMake path when configuring the [verification CLI](../../docs/verify.md).
+Build all targets and run the translation tests. For a build in `build/verify`:
+
+```sh
+cmake --build build/verify --parallel
+ctest --test-dir build/verify -L translation --output-on-failure
+```
+
+`core.lean_differential` compares the standalone translators.
+`cli.lean_corpus` also exercises the production protocol and checks that
+reconstruction preserves the C++ graph's sharing across all four roots.
+The per-backend CLI tests cover default selection, worker reuse and failure
+recovery, invalid replies, resource limits, and replayed counterexamples.
+They run small models with the enabled checker.
+
+### Exchange format
+
+The private C++ driver accepts one valid source per line in `batch` mode and emits three JSON lines per source.
+
+1. The parsed tree uses strings for atoms and prefix arrays for applications, for example `["=>",["rG","p"],"q"]`. Operator names follow the [source grammar](../../docs/semantics.md).
+2. The LTL graph contains `ok`, `nodes` and four `roots` ordered from b1 to b4. Zero-based child indices precede their parent. An atom has `op` equal to `atom` and a string field `atom`. Unary nodes (`!`, `X`, `F`, `G`) have a `left` index. Binary nodes (`&`, `|`, `->`, `U`, `R`) also have a `right` index.
+3. A triple gives elapsed nanoseconds for parsing, translation and output, including the parsed tree.
+
+`lean_translate` accepts one prefix tree per line and emits one LTL graph per tree.
+`--timing` appends the timing triple on a separate line. Parsing here includes JSON decoding and constructing the rLTL tree. Malformed input ends the process with an error. The bridge assumes trusted test inputs. It accepts arbitrary string atoms.
+
+### Comparison and measurements
+
+A stack parser checks grouping independently. Lean receives the expected tree from a generator, fixture or this parser. Each comparison interns both graphs in one table keyed by operator, atom and ordered child identities. Equal root IDs mean equal unfolded trees, regardless of node numbering or sharing.
+
+The corpus has 5,261 records (21,044 ordered projections). Repeated formulas
+retain their model and regression context.
+
+| Inputs | Records |
+| --- | ---: |
+| All trees over two atoms through five syntax nodes | 3,262 |
+| Nested formulas with 6–18 operators along a branch, seed 3491216 | 1,000 |
+| Rule, parser, trace, serialization and boundary regressions | 777 |
+| Case-study model–formula pairs, translation only | 200 |
+| Left and right implication chains through 254 implications | 22 |
+
+Fault injection changes individual projections, drops an implication suffix
+and swaps operands. These controls check that the comparator detects structural
+changes and that the lasso evaluator can exhibit semantic differences.
+Finite comparisons provide evidence for C++ agreement with the
+[proved Lean translation](../../formal/README.md#translation-correctness).
+
+The test logs each structural discrepancy with its source, both graphs and any distinguishing ultimately periodic word. Any structural discrepancy fails the test. Agreement on bounded words establishes equivalence only for the exhaustively covered propositional case with at most two atoms. Other unresolved differences remain inconclusive.
+
+To record timings and save both inputs for separate peak-memory measurements, run
+
+```sh
+python3 -B tests/semantics/lean_differential.py \
+  build/lean-check/tests/translation_test_driver formal/.lake/build/bin/lean_translate \
+  --benchmark build/lean-check/bench
+```
+
+The harness reports median empty-process time over 11 launches, elapsed batch time including pipe transfers, Python encoding and decoding time, and node counts. On macOS, use `/usr/bin/time -l` with the C++ driver in `batch` mode reading `sources.txt` or the Lean executable with `--timing` reading `trees.jsonl`. Redirect stdout to `/dev/null` for both.

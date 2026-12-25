@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "report.hpp"
+#include "lean_translator.hpp"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
@@ -18,6 +19,9 @@ const char* outcome_name(backends::CheckOutcome outcome) {
 
 // Apply the same UTF-8 replacement policy to paths, diagnostics and native traces.
 std::string serialize_report(nlohmann::ordered_json& fields, const ReportInput& input) {
+    if (!input.index.has_value()) {
+        translator_metadata(fields, input.translator);
+    }
     fields["backend"] = input.backend;
     fields["model"] = input.model.string();
     if (!input.backend_configuration.is_null()) {
@@ -64,6 +68,18 @@ void append_check(nlohmann::ordered_json& fields, Report& report, const ReportIn
 }
 
 } // namespace
+
+void translator_metadata(nlohmann::ordered_json& fields, const std::string& translator) {
+    fields["translator"] = translator;
+    fields["translation_rules"] = "10.1145/3491216/table-2";
+    if (translator == "lean") {
+        // These identify the required peer even when launch fails.
+        fields["translator_protocol"] = lean_protocol;
+        fields["translator_implementation"] = lean_implementation;
+    } else {
+        fields["translator_implementation"] = "evrostos-cpp/1";
+    }
+}
 
 Report error_report(const ReportInput& input, const std::string& message) {
     nlohmann::ordered_json fields{{"status", "error"}, {"diagnostic", {{"message", message}}}};

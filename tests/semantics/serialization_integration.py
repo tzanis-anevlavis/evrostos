@@ -68,6 +68,27 @@ def dag_roots(result):
     return tuple(nodes[index] for index in result["roots"])
 
 
+def nested_sources():
+    rng = random.Random(20261008)
+    unary = ("!", "rX", "rF", "rG")
+    binary = ("&", "|", "=>", "rU", "rR")
+
+    def formula(depth):
+        if depth == 0 or rng.random() < 0.2:
+            return rng.choice(("p", "q", "GFReady2"))
+        if rng.random() < 0.45:
+            return (rng.choice(unary), formula(depth - 1))
+        return (rng.choice(binary), formula(depth - 1), formula(depth - 1))
+
+    # Every ordered pair of binary operators, on both sides of a parent.
+    for outer in binary:
+        for inner in binary:
+            yield f"(p {inner} q) {outer} GFReady2"
+            yield f"p {outer} (q {inner} GFReady2)"
+    for _ in range(100):
+        yield source_of(formula(4))
+
+
 class SerializationIntegrationTests(unittest.TestCase):
     def assert_round_trip(self, source):
         result = run_core(source)
@@ -94,24 +115,8 @@ class SerializationIntegrationTests(unittest.TestCase):
             self.assert_round_trip(source)
 
     def test_generated_nested_formulas(self):
-        rng = random.Random(20261008)
-        unary = ("!", "rX", "rF", "rG")
-        binary = ("&", "|", "=>", "rU", "rR")
-
-        def formula(depth):
-            if depth == 0 or rng.random() < 0.2:
-                return rng.choice(("p", "q", "GFReady2"))
-            if rng.random() < 0.45:
-                return (rng.choice(unary), formula(depth - 1))
-            return (rng.choice(binary), formula(depth - 1), formula(depth - 1))
-
-        # Every ordered pair of binary operators, on both sides of a parent.
-        for outer in binary:
-            for inner in binary:
-                self.assert_round_trip(f"(p {inner} q) {outer} GFReady2")
-                self.assert_round_trip(f"p {outer} (q {inner} GFReady2)")
-        for _ in range(100):
-            self.assert_round_trip(source_of(formula(4)))
+        for source in nested_sources():
+            self.assert_round_trip(source)
 
     def test_checker_lexer_keywords_are_rejected(self):
         keywords = fixture("lexer_keywords.json")

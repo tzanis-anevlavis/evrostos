@@ -22,6 +22,7 @@ struct ReportInput {
     std::optional<std::size_t> index = std::nullopt; // One-based position in a batch.
     nlohmann::ordered_json backend_configuration = nullptr; // Stored once for each report.
     std::optional<std::size_t> selected_bit = std::nullopt; // Index into Translation::bits.
+    std::string translator = "cpp";
 };
 
 struct CommandDiagnostic {
@@ -52,6 +53,7 @@ struct Report {
     std::optional<std::string> counterexamples;
 };
 
+void translator_metadata(nlohmann::ordered_json& fields, const std::string& translator);
 Report selected_bit_report(const ReportInput& input, const BitCheck& check,
                            const std::optional<std::string>& ltl_formula);
 Report verification_report(const ReportInput& input, const Verification& summary,
@@ -66,6 +68,6 @@ std::function<Report(const ReportInput&)> make_verifier(
 Report verify_list(const std::string& backend, const std::filesystem::path& model,
                    const std::filesystem::path& list, const std::filesystem::path& workspace,
                    std::chrono::seconds timeout, const BackendArguments& arguments,
-                   std::optional<std::size_t> selected_bit);
+                   std::optional<std::size_t> selected_bit, const std::string& translator);
 
 } // namespace evrostos::cli

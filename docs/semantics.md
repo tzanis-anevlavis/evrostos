@@ -1,7 +1,7 @@
 # rLTL translation semantics
 
-The C++ core implements these rules for the grammar below, including nested
-implications outside the efficient fragment.
+The C++ and Lean translators implement the full rules for the grammar below,
+including unrestricted nesting of implication.
 
 ## Values and bit order
 
@@ -53,6 +53,22 @@ evaluating each LTL formula yields the corresponding bit of the rLTL value.
 [Anevlavis et al., *Being Correct Is Not Enough*](https://doi.org/10.1145/3491216)
 ([open-access version](https://arxiv.org/abs/2102.11991v2)).
 
+## Correspondence with word semantics
+
+The [Lean valuation](../formal/Evrostos/Semantics.lean) defines rLTL directly
+on infinite words, independently of the translation table. For example,
+`rG` takes the infimum, limit inferior, limit superior and supremum of the
+respective bit sequences. These four conditions give the `G`, `F G`, `G F`
+and `F` projections above. For release, the same aggregation applies to
+the join of the right operand at each position and the supremum of the
+left operand strictly before that position.
+
+[Translation correctness](../formal/README.md#translation-correctness)
+relates this valuation to Lasso's LTL satisfaction relation by structural
+induction. Applying the theorem to a suffix gives the equivalence at any
+position. The [C++ comparison](../tests/semantics/README.md#differential-testing-against-lean)
+checks ordered trees on concrete inputs.
+
 ## System-level result and early termination
 
 The model-level value is the infimum of the formula's values over admissible
@@ -85,8 +101,8 @@ Its correctness depends on the fragment restrictions above.
 See Definition 9, Algorithm 1, and Section 6 of
 [Anevlavis et al.](https://arxiv.org/abs/2102.11991v2).
 
-The C++ core always uses the translation table, without fragment optimizations.
-It shares immutable AST nodes; [text expansion can be exponential](core.md#diagnostics-and-bounds).
+Both translators use the full implication rule. Shared nodes keep the graph
+compact even when [text expansion is large](core.md#diagnostics-and-bounds).
 
 The archived Java translator's default visitor used pointwise implication. This
 agrees with robust implication when the antecedent is Boolean-valued, but can

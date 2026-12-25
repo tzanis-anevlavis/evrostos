@@ -15,6 +15,15 @@ set_target_properties(evrostos_cli PROPERTIES OUTPUT_NAME evrostos
 target_link_libraries(evrostos_cli PRIVATE evrostos_cli_report nlohmann_json::nlohmann_json)
 evrostos_compile_options(evrostos_cli)
 
+# The runtime bridge requires only POSIX and the CLI's JSON dependency.
+# An empty path leaves discovery to an explicit environment override.
+find_package(Threads REQUIRED)
+add_library(evrostos_cli_translation STATIC lean_process.cpp lean_translator.cpp)
+target_link_libraries(evrostos_cli_translation PUBLIC evrostos::core PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
+target_compile_definitions(evrostos_cli_translation PRIVATE EVROSTOS_LEAN_PATH="${EVROSTOS_LEAN_TRANSLATOR}")
+evrostos_compile_options(evrostos_cli_translation)
+target_link_libraries(evrostos_cli PRIVATE evrostos_cli_translation)
+
 # Each enabled adapter runs the checker produced by this build.
 if(EVROSTOS_ENABLE_NUSMV)
     target_link_libraries(evrostos_cli PRIVATE evrostos::nusmv)
