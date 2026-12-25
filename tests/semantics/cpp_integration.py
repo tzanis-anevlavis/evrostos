@@ -31,6 +31,30 @@ def source_of(ast):
     return f"({source_of(ast[1])} {ast[0]} {source_of(ast[2])})"
 
 
+def generated_lasso_cases():
+    """Keep formula and trace draws on the same seeded random stream."""
+    rng = random.Random(20261006)
+    unary = ("!", "rX", "rF", "rG")
+    binary = ("&", "|", "=>", "rU", "rR")
+
+    def formula(depth):
+        if depth == 0 or rng.random() < 0.2:
+            return rng.choice(("p", "q"))
+        if rng.random() < 0.45:
+            return [rng.choice(unary), formula(depth - 1)]
+        return [rng.choice(binary), formula(depth - 1), formula(depth - 1)]
+
+    alphabet = ([], ["p"], ["q"], ["p", "q"])
+    for _ in range(80):
+        ast = formula(4)
+        samples = []
+        for _ in range(8):
+            prefix = [rng.choice(alphabet) for _ in range(rng.randrange(4))]
+            cycle = [rng.choice(alphabet) for _ in range(rng.randrange(1, 5))]
+            samples.append((prefix, cycle))
+        yield ast, samples
+
+
 class CompiledCoreTests(unittest.TestCase):
     def translated(self, source):
         result = run_core(source)
@@ -111,20 +135,8 @@ class CompiledCoreTests(unittest.TestCase):
                 self.assertEqual(VALUES[direct[0]], case["expected"])
 
     def test_generated_formulas_on_infinite_lassos(self):
-        rng = random.Random(20261006)
-        unary = ("!", "rX", "rF", "rG")
-        binary = ("&", "|", "=>", "rU", "rR")
-
-        def formula(depth):
-            if depth == 0 or rng.random() < 0.2:
-                return rng.choice(("p", "q"))
-            if rng.random() < 0.45:
-                return [rng.choice(unary), formula(depth - 1)]
-            return [rng.choice(binary), formula(depth - 1), formula(depth - 1)]
-
         alphabet = ([], ["p"], ["q"], ["p", "q"])
-        for _ in range(80):
-            ast = formula(4)
+        for ast, samples in generated_lasso_cases():
             source = source_of(ast)
             with self.subTest(source=source):
                 parsed = run_core(source, "parse")
@@ -135,9 +147,7 @@ class CompiledCoreTests(unittest.TestCase):
                 for states in itertools.product(alphabet, repeat=2):
                     self.compare_trace(ast, translated, [], list(states))
                     self.compare_trace(ast, translated, [states[0]], [states[1]])
-                for _ in range(8):
-                    prefix = [rng.choice(alphabet) for _ in range(rng.randrange(4))]
-                    cycle = [rng.choice(alphabet) for _ in range(rng.randrange(1, 5))]
+                for prefix, cycle in samples:
                     self.compare_trace(ast, translated, prefix, cycle)
 
     def test_historical_and_instructional_formulas_translate(self):

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "report.hpp"
+#include "lean_translator.hpp"
+#include "detail/translator.hpp"
 #include "backend_arguments.hpp"
 #ifdef EVROSTOS_NUSMV_EXECUTABLE
 #include "backends/nusmv.hpp"
@@ -72,33 +74,29 @@ BitCheck bit_check(std::size_t bit, const Evidence& evidence) {
     return check;
 }
 
-// Translate once and submit just the selected root to the backend's LTL checker.
+// Both verification modes consume the same translation. Keep traces and
+// checker diagnostics only for properties the scheduler actually requests.
 template<typename Checker>
-Report verify_selected_bit(const ReportInput& input, Checker check) {
-    const auto translation = Evrostos{}.translate(input.formula);
-    if (const auto* error = std::get_if<Diagnostic>(&translation)) {
-        return error_report(input, *error);
-    }
-    const auto bit = input.selected_bit.value();
-    const auto evidence = check(std::get<Translation>(translation).bits.at(bit));
-    return selected_bit_report(input, bit_check(bit, evidence), evidence.ltl_formula);
-}
-
-template<typename BackendVerification>
-Report make_report(const ReportInput& input, const std::variant<BackendVerification, Diagnostic>& result) {
+Report verify_formula(const ReportInput& input, LeanTranslator& lean, Checker check) {
+    const auto result = (input.translator == "lean")
+        ? lean.translate(input.formula) : Evrostos{}.translate(input.formula);
     if (const auto* error = std::get_if<Diagnostic>(&result)) {
         return error_report(input, *error);
     }
-    const auto& verification = std::get<BackendVerification>(result);
-    std::vector<BitCheck> checks;
-    for (auto remaining = verification.checks.size(); remaining > 0; --remaining) {
-        const auto& attempted = verification.checks[remaining - 1];
-        if (!attempted.has_value()) {
-            continue;
-        }
-        checks.push_back(bit_check(remaining - 1, *attempted));
+    const auto& translation = std::get<Translation>(result);
+    if (input.selected_bit.has_value()) {
+        const auto bit = input.selected_bit.value();
+        const auto evidence = check(translation.bits.at(bit));
+        return selected_bit_report(input, bit_check(bit, evidence), evidence.ltl_formula);
     }
-    return verification_report(input, verification.summary, checks);
+    std::vector<BitCheck> checks;
+    const auto summary = detail::verify_translation(translation,
+        [&](std::size_t bit, const SharedPtrLtlNode& property) {
+            const auto evidence = check(property);
+            checks.push_back(bit_check(bit, evidence));
+            return evidence.outcome;
+        });
+    return verification_report(input, summary, checks);
 }
 
 } // namespace
@@ -106,19 +104,18 @@ Report make_report(const ReportInput& input, const std::variant<BackendVerificat
 std::function<Report(const ReportInput&)> make_verifier(
     const std::string& backend, const std::filesystem::path& model,
     const std::filesystem::path& workspace, std::chrono::seconds timeout, const BackendArguments& arguments) {
+    // The process starts lazily after the first valid Lean input.
+    auto lean = std::make_shared<LeanTranslator>(timeout);
 #ifdef EVROSTOS_NUSMV_EXECUTABLE
     if (backend == "nusmv") {
         auto options = std::get<backends::NuSmvOptions>(arguments.options);
         options.executable = EVROSTOS_NUSMV_EXECUTABLE;
         options.workspace_parent = workspace;
         options.timeout = timeout;
-        return [session = backends::NuSmvModelSession(std::move(options), model)](const ReportInput& input) mutable {
-            if (input.selected_bit.has_value()) {
-                return verify_selected_bit(input, [&](const SharedPtrLtlNode& property) {
-                    return session.check(property);
-                });
-            }
-            return make_report(input, session.verify(input.formula));
+        return [lean, session = backends::NuSmvModelSession(std::move(options), model)](const ReportInput& input) mutable {
+            return verify_formula(input, *lean, [&](const SharedPtrLtlNode& property) {
+                return session.check(property);
+            });
         };
     }
 #endif
@@ -129,13 +126,10 @@ std::function<Report(const ReportInput&)> make_verifier(
         options.c_compiler = EVROSTOS_C_COMPILER;
         options.workspace_parent = workspace;
         options.timeout = timeout;
-        return [checker = backends::SpinBackend(std::move(options)), model](const ReportInput& input) {
-            if (input.selected_bit.has_value()) {
-                return verify_selected_bit(input, [&](const SharedPtrLtlNode& property) {
-                    return checker.check(model, property);
-                });
-            }
-            return make_report(input, checker.verify(model, input.formula));
+        return [lean, checker = backends::SpinBackend(std::move(options)), model](const ReportInput& input) {
+            return verify_formula(input, *lean, [&](const SharedPtrLtlNode& property) {
+                return checker.check(model, property);
+            });
         };
     }
 #endif

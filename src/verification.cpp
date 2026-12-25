@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "evrostos.hpp"
+#include "detail/translator.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -52,7 +52,11 @@ VerificationResult Evrostos::verify(std::string_view formula, const LtlChecker& 
     if (const auto* error = std::get_if<Diagnostic>(&translated)) {
         return *error;
     }
-    const auto& bits = std::get<Translation>(translated).bits;
+    return detail::verify_translation(std::get<Translation>(translated), checker);
+}
+
+Verification detail::verify_translation(const Translation& translation, const LtlChecker& checker) {
+    const auto& bits = translation.bits;
     Verification result;
     // Indexed by b1..b4: the least algebra element whose corresponding bit is
     // true. For example, b2 = true establishes a lower bound of 0111.

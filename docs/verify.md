@@ -23,6 +23,60 @@ own deadline, including replay. It accepts positive whole seconds that fit the m
 defaults to 300 seconds (5 minutes) per bit. Backend-only builds can set
 `EVROSTOS_BUILD_CLI=OFF`.
 
+## Choose the translator
+
+Omitting `--translator` selects `cpp` in every build. `--translator lean` uses
+the same C++ parser and sends the parsed formula to a standalone Lean process.
+Both choices support SPIN, NuSMV, formula lists and `--bit`.
+
+Build the optional executable with the [pinned Lean toolchain](../formal/README.md).
+The CLI reads its absolute path from `EVROSTOS_LEAN_TRANSLATOR` in the environment,
+then from the CMake cache setting of the same name if the variable is unset.
+
+```sh
+(cd formal && lake --wfail build lean_translate)
+export EVROSTOS_LEAN_TRANSLATOR="$PWD/formal/.lake/build/bin/lean_translate"
+build/verify/bin/evrostos verify --translator lean --backend nusmv \
+  --model case_studies/instructional_example/pci.smv --formula 'rG(p => rG !q)' \
+  --output build/verify/pci-lean.json
+```
+
+The PCI example returns `0011` with the NuSMV build above. The report path
+must differ from the selected worker executable.
+
+To install the translator separately, copy it to a trusted executable directory
+and set the environment variable to the installed path. For example,
+
+```sh
+install -d "$HOME/.local/bin"
+install -m 755 formal/.lake/build/bin/lean_translate "$HOME/.local/bin/lean_translate"
+export EVROSTOS_LEAN_TRANSLATOR="$HOME/.local/bin/lean_translate"
+```
+
+To set the executable path at build time and enable the Lean integration tests,
+add `-DEVROSTOS_LEAN_TRANSLATOR="$PWD/formal/.lake/build/bin/lean_translate"`
+to the CMake configure command. Rebuild the Lean executable after changes to
+the Lean sources. CMake never runs Lake.
+
+The first valid formula starts a Lean process that serves the rest of the list.
+Each exchange has its own deadline of 30 seconds or `--timeout-s`, whichever
+is shorter. An unavailable executable, timeout or invalid response produces
+`status: error` and exit code 2. The CLI never retries the formula with C++.
+After a failed exchange the next valid formula starts a fresh process.
+A source syntax error retains its position and leaves the process usable.
+The [protocol limits](../formal/README.md#cli-protocol) bound request and
+response sizes separately from the backend text limit.
+
+JSON reports record `translator`, `translator_implementation` and
+`translation_rules` once per invocation. For Lean, `translator_protocol`
+and the implementation identifier describe the required peer, checked on
+each successful response. For example, the PCI report includes
+`"translator": "lean"`, `"translator_implementation": "evrostos-lean/1"`
+and `"translator_protocol": 1`. These identifiers are compatibility revisions,
+not executable hashes. The [correctness theorem](../formal/README.md)
+covers the Lean translation on words. Parsing, executable code, graph exchange,
+model checking and reporting remain outside that proof.
+
 ## Check one translated bit
 
 `--bit b1|b2|b3|b4` selects one of the four LTL translations of each input

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "output.hpp"
+#include "lean_translator.hpp"
 #include "backend_arguments.hpp"
 #include "backends/detail/process.hpp"
 #include <algorithm>
@@ -19,14 +20,16 @@ namespace fs = std::filesystem;
 constexpr std::string_view usage =
     "Usage: evrostos verify --backend nusmv|spin --model FILE\n"
     "                      (--formula FORMULA | --formula-list FILE.txt|FILE.json)\n"
-    "                      [--bit b1|b2|b3|b4] [--output FILE] [--timeout-s N] [--max-output-mib N]\n"
+    "                      [--translator cpp|lean] [--bit b1|b2|b3|b4] [--output FILE] [--timeout-s N] [--max-output-mib N]\n"
     "                      [--backend-args STAGE ARG...]...\n"
     "SPIN: compile -O0|-O2 -DCOLLAPSE -DMA[=N] -DMEMLIM=N, search -mN -wN, replay -v. NuSMV: check -thresh N, -df.\n"
     "Default report: report.json. Validated traces: counterexamples.txt.\n"
+    "Default translator: cpp. Lean requires a configured lean_translate executable.\n"
     "Default timeout: 300 seconds per bit.\n";
 
 struct Options {
     std::string backend;
+    std::string translator;
     fs::path model;
     std::variant<std::string, fs::path> formulas;
     fs::path output;
@@ -68,12 +71,12 @@ Options parse_options(int argc, char** argv) {
             }
             continue;
         }
-        if ((key != "--backend") && (key != "--model") && (key != "--formula")
+        if ((key != "--translator") && (key != "--backend") && (key != "--model") && (key != "--formula")
             && (key != "--formula-list") && (key != "--bit")
             && (key != "--output") && (key != "--timeout-s") && (key != "--max-output-mib")) {
             throw std::invalid_argument("unknown option: " + key);
         }
-        if (i == argc) {
+        if ((i == argc) || ((key == "--translator") && std::string_view(argv[i]).starts_with("--"))) {
             throw std::invalid_argument("missing value for " + key);
         }
         if (!values.emplace(key, argv[i++]).second) {
@@ -117,7 +120,11 @@ Options parse_options(int argc, char** argv) {
         }
         selected_bit = static_cast<std::size_t>(bit - names.begin());
     }
-    return {backend, values.at("--model"), std::move(formulas),
+    const auto translator = values.contains("--translator") ? values.at("--translator") : "cpp";
+    if ((translator != "cpp") && (translator != "lean")) {
+        throw std::invalid_argument("--translator must be cpp or lean");
+    }
+    return {backend, translator, values.at("--model"), std::move(formulas),
             values.contains("--output") ? values.at("--output") : "report.json",
             std::chrono::seconds(seconds), std::move(arguments), selected_bit};
 }
@@ -149,6 +156,13 @@ int run(const Options& options) {
     const auto model = fs::absolute(options.model);
     const auto output = fs::absolute(options.output);
     evrostos::cli::validate_output(output, model);
+    // Error reports also replace their destination, even if launch fails.
+    if (options.translator == "lean") {
+        const auto worker = evrostos::cli::lean_executable_path();
+        if (!worker.empty()) {
+            evrostos::cli::validate_output(output, worker);
+        }
+    }
     const RunDirectory workspace(output.parent_path());
     evrostos::cli::Report report;
     const auto* list = std::get_if<fs::path>(&options.formulas);
@@ -156,10 +170,11 @@ int run(const Options& options) {
         const auto list_path = fs::absolute(*list);
         evrostos::cli::validate_output(output, list_path);
         report = evrostos::cli::verify_list(options.backend, model, list_path, workspace.path, options.timeout,
-                                           options.arguments, options.selected_bit);
+                                           options.arguments, options.selected_bit, options.translator);
     } else {
         const evrostos::cli::ReportInput input{options.backend, model, std::get<std::string>(options.formulas),
-                                                std::nullopt, options.arguments.metadata(), options.selected_bit};
+                                                std::nullopt, options.arguments.metadata(), options.selected_bit,
+                                                options.translator};
         try {
             if (!fs::is_regular_file(model)) {
                 report = evrostos::cli::error_report(input, "model is not a regular file: " + model.string());

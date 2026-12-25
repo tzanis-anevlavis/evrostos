@@ -7,6 +7,8 @@ option(EVROSTOS_ENABLE_SANITIZERS "Enable address and undefined-behavior sanitiz
 option(EVROSTOS_ENABLE_SPIN "Build the SPIN adapter and pinned upstream checker (POSIX)" OFF)
 option(EVROSTOS_ENABLE_NUSMV "Build the NuSMV adapter and pinned upstream checker (POSIX)" OFF)
 
+set(EVROSTOS_LEAN_TRANSLATOR "" CACHE FILEPATH "Absolute path to the optional lean_translate executable")
+
 function(evrostos_compile_options target)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)

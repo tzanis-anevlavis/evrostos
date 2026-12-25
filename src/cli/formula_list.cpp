@@ -71,8 +71,9 @@ std::vector<std::string> read_formulas(const fs::path& list) {
 
 Report verify_list(const std::string& backend, const fs::path& model, const fs::path& list,
                    const fs::path& workspace, std::chrono::seconds timeout, const BackendArguments& arguments,
-                   std::optional<std::size_t> selected_bit) {
+                   std::optional<std::size_t> selected_bit, const std::string& translator) {
     nlohmann::ordered_json fields{{"backend", backend}, {"model", model.string()}, {"formula_list", list.string()}};
+    translator_metadata(fields, translator);
     fields["backend_configuration"] = arguments.metadata();
     if (selected_bit.has_value()) {
         fields["selected_bit"] = bit_names.at(*selected_bit);
@@ -89,7 +90,7 @@ Report verify_list(const std::string& backend, const fs::path& model, const fs::
         const auto item_workspace = workspace / "formula";
         auto verify = make_verifier(backend, model, item_workspace, timeout, arguments);
         for (std::size_t i = 0; i < formulas.size(); ++i) {
-            const ReportInput input{backend, model, formulas[i], i + 1, nullptr, selected_bit};
+            const ReportInput input{backend, model, formulas[i], i + 1, nullptr, selected_bit, translator};
             Report item;
             try {
                 fs::create_directory(item_workspace);

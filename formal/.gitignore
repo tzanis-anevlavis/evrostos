@@ -1,0 +1,3 @@
+/.lake/
+# The repository ignores the evrostos executable. Keep the Lean namespace directory.
+!/Evrostos/

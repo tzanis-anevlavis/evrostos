@@ -7,6 +7,19 @@ It belongs to `evrostos::core` and has no dependency on SPIN or filesystem types
 native LTL queries and retain the evidence for each attempted bit.
 See the [SPIN backend](spin.md) and [NuSMV backend](nusmv.md).
 
+## CLI translation and checking
+
+The CLI parses each source with the C++ parser. By default C++ builds the
+four LTL roots. With [`--translator lean`](verify.md#choose-the-translator),
+the CLI sends the parsed tree to Lean and validates the returned graph
+before rebuilding the same immutable C++ node representation. A translation
+failure ends that formula with an error before any checker call.
+
+Both paths pass the ordered roots to the scheduler used by
+`Evrostos::verify`. With `--bit`, the CLI instead submits just that root
+and reports a single LTL outcome. Translator selection leaves the public
+C++ API and the backend's execution conventions unchanged.
+
 ## Scheduling and evidence
 
 The model-level value is the infimum over admitted executions, ordered as
@@ -19,7 +32,8 @@ strongest to weakest. The scheduler checks `b4`, `b3`, `b2`, then `b1`:
   because a proof of a stronger bit can resolve a failed weaker query.
 
 The scheduler attempts each bit at most once, even when bits share an LTL
-root. It translates implication before aggregating values across executions.
+root. The translator resolves implication before the checker aggregates
+results across executions.
 
 `Verification::lower_bound` and `upper_bound` delimit the legal robust values
 consistent with completed evidence. `exact_value()` returns a `RobustValue` only

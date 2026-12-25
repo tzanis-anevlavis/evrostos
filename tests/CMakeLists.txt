@@ -26,6 +26,10 @@ if(TARGET evrostos_cli)
     gtest_discover_tests(cli_report_test TEST_PREFIX "cli." PROPERTIES TIMEOUT 30 LABELS "unit;cli")
     foreach(backend IN ITEMS spin nusmv)
         if(TARGET evrostos_${backend})
+            add_test(NAME cli.translator_${backend} COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/translator_cli.py" "$<TARGET_FILE:evrostos_cli>" ${backend}
+                ${EVROSTOS_LEAN_TRANSLATOR})
+            set_tests_properties(cli.translator_${backend} PROPERTIES TIMEOUT 180 LABELS "integration;cli;translation")
             add_test(NAME cli.verify_${backend} COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/verify_cli.py" "$<TARGET_FILE:evrostos_cli>" ${backend})
             set_tests_properties(cli.verify_${backend} PROPERTIES TIMEOUT 180 LABELS "integration;cli")
@@ -82,6 +86,23 @@ add_test(NAME core.semantic_integration
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/semantics/cpp_integration.py"
             "$<TARGET_FILE:translation_test_driver>")
 set_tests_properties(semantics.reference core.semantic_integration PROPERTIES TIMEOUT 60)
+
+if(EVROSTOS_LEAN_TRANSLATOR)
+    if(TARGET evrostos_cli_translation)
+        add_executable(lean_translation_test lean_translation_test.cpp)
+        target_link_libraries(lean_translation_test PRIVATE evrostos_cli_translation)
+        evrostos_compile_options(lean_translation_test)
+        add_test(NAME cli.lean_corpus COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/semantics/lean_production.py"
+            "$<TARGET_FILE:lean_translation_test>" "${EVROSTOS_LEAN_TRANSLATOR}")
+        set_tests_properties(cli.lean_corpus PROPERTIES TIMEOUT 180 LABELS "translation;lean")
+    endif()
+    add_test(NAME core.lean_differential
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/semantics/lean_differential.py"
+                "$<TARGET_FILE:translation_test_driver>" "${EVROSTOS_LEAN_TRANSLATOR}")
+    set_tests_properties(core.lean_differential PROPERTIES TIMEOUT 180 LABELS "translation;lean")
+endif()
+
 # A backend build also checks the offline keyword fixture against its pinned lexer.
 set(lexer_sources)
 if(EVROSTOS_ENABLE_NUSMV)

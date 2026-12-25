@@ -1,0 +1,23 @@
+name = "evrostos"
+version = "0.1.0"
+defaultTargets = ["Evrostos"]
+testDriver = "Tests"
+
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+
+[[require]]
+name = "Lasso"
+git = "https://github.com/verse-lab/Lasso.git"
+rev = "74515461312c16e466a0fbd1f0debc1acae564ad"
+
+[[lean_lib]]
+name = "Evrostos"
+
+[[lean_lib]]
+name = "Tests"
+
+[[lean_exe]]
+name = "lean_translate"
+root = "LeanTranslate"
