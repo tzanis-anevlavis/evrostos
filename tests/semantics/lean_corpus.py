@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Independent source grouping and reproducible translator inputs."""
 import random
-import re
 import sys
 from pathlib import Path
 
@@ -9,47 +8,11 @@ from cpp_integration import generated_lasso_cases, source_of
 from java_differential import BINARY, UNARY, generated
 from reference import freeze
 from serialization_integration import nested_sources
+from source_parser import parse
 from test_semantics import RULES, fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from case_studies import catalog
-
-
-def parse(source):
-    """Reduce operators on a stack using the precedence in docs/semantics.md."""
-    priority = {"|": 1, "&": 2, "=>": 3, "rU": 4, "rR": 4}
-    operands, operators = [], []
-
-    def reduce_top():
-        op = operators.pop()
-        right = operands.pop()
-        operands.append((op, right) if op in UNARY else (op, operands.pop(), right))
-
-    need_operand = True
-    for token in re.findall(r"[A-Za-z][A-Za-z0-9]*|=>|[^ \t\r\n]", source):
-        if need_operand and (token in UNARY or token == "("):
-            operators.append(token)
-        elif need_operand and token not in priority and token[0].isascii() and token[0].isalpha():
-            operands.append(token)
-            need_operand = False
-        elif not need_operand and token == ")":
-            while operators and operators[-1] != "(":
-                reduce_top()
-            if not operators:
-                raise ValueError(source)
-            operators.pop()
-        elif not need_operand and token in priority:
-            while operators and operators[-1] != "(" and priority.get(operators[-1], 5) >= priority[token]:
-                reduce_top()
-            operators.append(token)
-            need_operand = True
-        else:
-            raise ValueError(source)
-    if need_operand or "(" in operators:
-        raise ValueError(source)
-    while operators:
-        reduce_top()
-    return operands[0]
 
 
 def exhaustive():

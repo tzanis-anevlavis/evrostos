@@ -16,9 +16,9 @@ build/verify/bin/evrostos verify --backend spin --model model.pml --formula 'rG 
 build/verify/bin/evrostos verify --backend nusmv --model model.smv --formula-list formulas.txt
 ```
 
-Use `--formula` for one rLTL expression or `--formula-list` to check several
-independently on the same model. Relative paths resolve from
-the current directory. `--timeout-s N` gives each attempted LTL bit check its
+Use `--formula` for one [rLTL expression](semantics.md#input-grammar)
+or `--formula-list` to check several independently on the same model.
+Relative paths resolve from the current directory. `--timeout-s N` gives each attempted LTL bit check its
 own deadline, including replay. It accepts positive whole seconds that fit the monotonic clock deadline and
 defaults to 300 seconds (5 minutes) per bit. Backend-only builds can set
 `EVROSTOS_BUILD_CLI=OFF`.

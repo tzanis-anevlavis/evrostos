@@ -56,6 +56,12 @@ formulas, the tests compose templates and compare their values with direct
 rLTL evaluation. `cpp_integration.py` uses `translation_test_driver` to read
 the compiled translator’s syntax trees as JSON and evaluate them on the same traces.
 
+The parser tests enumerate the 19,530 sequences of one to six binary
+operators in each language. An independent precedence-climbing parser
+checks the rLTL tree. Renaming its operators gives the expected ordinary
+LTL tree. Each language accepts 10,046 sequences and rejects 9,484
+containing ungrouped temporal chains.
+
 The serialization tests parse each emitted NuSMV or SPIN formula and compare
 its tree with the corresponding LTL root. Cases include historical formulas,
 nested binary operators, and 100 seeded formulas. Core-only tests check
@@ -93,7 +99,11 @@ cmake --build build/core-java --parallel
 ctest --test-dir build/core-java --output-on-failure
 ```
 
-The test compares parser behavior and translations across traces. See
+The parser test compares the archived Java tree with the C++ tree and
+checks C++ against the independent parser. It counts regrouped implications
+and unparenthesized temporal chains separately. For each regrouped implication,
+it checks that explicit parentheses reproduce the Java tree in C++.
+The translation tests compare trees over the same interpretations. See
 [rLTL translation semantics](../../docs/semantics.md#archived-java-comparison)
 for the implication difference that motivates the comparison.
 
@@ -141,16 +151,16 @@ The private C++ driver accepts one valid source per line in `batch` mode and emi
 
 ### Comparison and measurements
 
-A stack parser checks grouping independently. Lean receives the expected tree from a generator, fixture or this parser. Each comparison interns both graphs in one table keyed by operator, atom and ordered child identities. Equal root IDs mean equal unfolded trees, regardless of node numbering or sharing.
+The test parser in `source_parser.py` uses precedence climbing independently of the C++ operator stack. Lean receives the expected tree from a generator, fixture or this parser. Each comparison interns both graphs in one table keyed by operator, atom and ordered child identities. Equal root IDs mean equal unfolded trees, regardless of node numbering or sharing.
 
-The corpus has 5,261 records (21,044 ordered projections). Repeated formulas
+The corpus has 5,267 records (21,068 ordered projections). Repeated formulas
 retain their model and regression context.
 
 | Inputs | Records |
 | --- | ---: |
 | All trees over two atoms through five syntax nodes | 3,262 |
 | Nested formulas with 6–18 operators along a branch, seed 3491216 | 1,000 |
-| Rule, parser, trace, serialization and boundary regressions | 777 |
+| Rule, parser, trace, serialization and boundary regressions | 783 |
 | Case-study model–formula pairs, translation only | 200 |
 | Left and right implication chains through 254 implications | 22 |
 

@@ -123,23 +123,57 @@ as described in [the test instructions](../tests/semantics/README.md#archived-ja
 
 ## Input grammar
 
-Implication binds more tightly than conjunction. For example, `p & q => r`
-parses as `p & (q => r)`.
+The C++ API and CLI parse rLTL queries before translation. Both translators
+and both checkers receive the same grouping. The internal parser for
+ordinary LTL assumptions uses these rules with distinct operators and
+Boolean semantics. The CLI accepts rLTL queries and native model files.
+
+| Binding, strongest first | rLTL | Ordinary LTL | Grouping |
+| --- | --- | --- | --- |
+| Prefix | `!`, `rX`, `rF`, `rG` | `!`, `X`, `F`, `G` | Apply to the next prefix expression or primary |
+| Until, release | `rU`, `rR` | `U`, `R` | Parenthesize chains |
+| Conjunction | `&` | `&` | Left |
+| Disjunction | `\|` | `\|` | Left |
+| Implication | `=>` | `->` | Right |
 
 ```text
-expression  := disjunction EOF
+expression  := implication EOF
+implication := disjunction ("=>" implication)?
 disjunction := conjunction ("|" conjunction)*
-conjunction := implication ("&" implication)*
-implication := temporal ("=>" temporal)*
-temporal    := unary (("rU" | "rR") unary)*
-unary       := ("!" | "rF" | "rG" | "rX") unary | atom
-atom        := IDENTIFIER | "(" disjunction ")"
+conjunction := temporal ("&" temporal)*
+temporal    := unary (("rU" | "rR") unary)?
+unary       := ("!" | "rF" | "rG" | "rX") unary | primary
+primary     := IDENTIFIER | "(" implication ")"
 IDENTIFIER  := [A-Za-z][A-Za-z0-9]*
 ```
 
-Binary operators associate left. Whitespace is space, tab, CR, or LF. Longest-match
-lexing makes `rGp` an identifier and `rG p` an operator application. Operator
-keywords cannot be identifiers. Uppercase letters are allowed; underscores, dots,
-indexing, numeric literals, and model predicates are not. Translation preserves
-identifier spelling. Define model predicates as Boolean symbols before referring
-to them in a formula.
+Whitespace is space, tab, CR, or LF. Read identifiers as whole words.
+For example, `rGp` is an identifier and `rG p` is an operator application.
+The five robust temporal keywords cannot be identifiers. Translation
+preserves spelling. Define model predicates as Boolean symbols before
+referring to them in a query.
+
+Ordinary LTL uses the tokens in the table and accepts the Boolean constants
+`true` and `false` as primaries. It reserves `X`, `F`, `G`, `U` and `R` and
+rejects the five robust temporal keywords. In rLTL, the ordinary temporal
+keywords and `true` and `false` are identifiers. The name `terminal` parses
+as an atom in both languages.
+
+### Grouping examples
+
+| Formula | Interpretation |
+| --- | --- |
+| `p & q => r` | `(p & q) => r` |
+| `p => q \| r` | `p => (q \| r)` |
+| `p => q => r` | `p => (q => r)` |
+| `p => q & r => s` | `p => ((q & r) => s)` |
+
+By residuation, `p => (q => r)` and `(p & q) => r` have the same robust
+value. Explicitly grouping `(p => q) => r` can change that value.
+
+Until and release have equal precedence and no implicit association.
+Grouping determines which subformula each temporal operator constrains
+and can change the result. For repeated or mixed chains, the parser
+reports a syntax error at the second operator. For example, write
+`(p rU q) rR r` or `p rU (q rR r)`. A Boolean connective separates the
+temporal expressions in `p rU q & r rR s`, so no parentheses are required.

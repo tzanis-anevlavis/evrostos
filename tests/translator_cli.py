@@ -52,6 +52,28 @@ class TranslatorTests(unittest.TestCase):
             return None
         return json.loads(report.read_text())
 
+    def test_grouping_and_temporal_chain_errors(self):
+        for translator in (["cpp", "lean"] if LEAN else ["cpp"]):
+            with self.subTest(translator=translator):
+                # Single-formula errors have no evidence, even with full verification.
+                invalid = self.invoke("--translator", translator, expected=2, formulas="p rU p rR p")
+                self.assertEqual(invalid["status"], "error")
+                self.assertIn("chained temporal", invalid["diagnostic"]["message"])
+                self.assertNotIn("checks", invalid)
+                # (p & p) => p always holds. With p initially false, p & (p => p) fails.
+                full = self.invoke("--translator", translator, formulas="p & p => p")
+                self.assertEqual(full["value"], "1111")
+
+                # The batch continues after the invalid middle entry.
+                batch = self.invoke("--translator", translator, "--bit", "b1", expected=2,
+                                    formulas=["p & p => p", "p rU p rR p", "p & (p => p)"])
+                implicit, chain, explicit = batch["results"]
+                self.assertEqual(implicit["status"], "holds")
+                self.assertEqual(chain["status"], "error")
+                self.assertEqual(chain["diagnostic"]["offset"], 7)
+                self.assertNotIn("checks", chain)
+                self.assertEqual(explicit["status"], "violated")
+
     def test_arguments_and_default(self):
         for args in [("--translator",), ("--translator", "--bit", "b1"),
                      ("--translator", "other"), ("--translator", "cpp", "--translator", "lean")]:

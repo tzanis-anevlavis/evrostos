@@ -17,6 +17,7 @@ import tempfile
 import unittest
 
 import cpp_integration as compiled
+from source_parser import parse
 from reference import Lasso, VALUES, evaluate_ltl, evaluate_rltl, freeze, rank_of
 from test_semantics import ROOT, compose_templates, fixture, staged_result
 
@@ -249,27 +250,45 @@ class JavaDifferentialTests(unittest.TestCase):
         tokens = ("p", "q", "rG", "rU", "!", "&", "|", "=>", "(", ")")
         sources += [" ".join(rng.choices(tokens, k=rng.randrange(1, 15))) for _ in range(150)]
         sources = list(dict.fromkeys(sources))
-        accepted = rejected = 0
-        for source, java in zip(sources, java_batch(sources, "parse")):
+        accepted = rejected = regrouped = chains = 0
+        for source, java in zip(sources, java_batch(sources, "parse"), strict=True):
             with self.subTest(source=source):
                 actual = cpp(source, "parse")
-                self.assertEqual(actual["ok"], java["ok"], (actual, java))
-                if java["ok"]:
-                    self.assertEqual(actual["ast"], java["ast"])
-                    accepted += 1
-                else:
+                if not java["ok"]:
+                    self.assertFalse(actual["ok"])
                     self.assertEqual(actual["error"]["code"], "syntax_error")
                     rejected += 1
+                    continue
+                archived = freeze(java["ast"])
+                try:
+                    expected = parse(source)
+                except ValueError:
+                    # Only ungrouped temporal chains lost acceptance.
+                    self.assertFalse(actual["ok"])
+                    self.assertIn("chained temporal", actual["error"]["message"])
+                    chains += 1
+                    continue
+                self.assertTrue(actual["ok"], actual)
+                self.assertEqual(freeze(actual["ast"]), expected)
+                if expected != archived:
+                    self.assertIn("=>", operators(archived))
+                    regrouped += 1
+                    preserved = cpp(compiled.source_of(archived), "parse")
+                    self.assertEqual(preserved["ast"], java["ast"])
+                accepted += 1
         self.assertGreater(accepted, 300)
         self.assertGreater(rejected, 300)
-        COUNTS.update(parser_acceptances=accepted, parser_rejections=rejected)
+        self.assertGreaterEqual(regrouped, 5)
+        self.assertGreaterEqual(chains, 4)
+        COUNTS.update(parser_acceptances=accepted, parser_rejections=rejected,
+                      regrouped_implications=regrouped, temporal_chains=chains)
 
     def test_explicit_depth_limit_difference(self):
         sources = []
         for depth in (32, 128, 254, 255, 256, 257):
             sources += ["!" * depth + "p", "(" * depth + "p" + ")" * depth,
                         " & ".join(["p"] * (depth + 1))]
-        for source, java in zip(sources, java_batch(sources, "parse")):
+        for source, java in zip(sources, java_batch(sources, "parse"), strict=True):
             with self.subTest(source=source):
                 self.assertTrue(java["ok"])
                 result = cpp(source, "parse")

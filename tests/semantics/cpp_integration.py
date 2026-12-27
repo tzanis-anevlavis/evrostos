@@ -9,6 +9,7 @@ import sys
 import unittest
 
 from reference import Lasso, VALUES, evaluate_ltl, evaluate_rltl, freeze, rank_of
+from source_parser import parse
 from test_semantics import RULES, ROOT, compose_templates, fixture
 
 
@@ -87,12 +88,50 @@ class CompiledCoreTests(unittest.TestCase):
         values = [evaluate_ltl(ast, environment, Lasso(len(states), len(prefix))) for ast in translated]
         self.assertEqual(tuple(rank_of(row) for row in zip(*values)), direct)
 
-    def test_legacy_parser_acceptance_and_grouping(self):
+    def test_parser_acceptance_and_grouping(self):
         for case in fixture("parser_cases.json")["accept"]:
             with self.subTest(source=case["source"]):
                 result = run_core(case["source"], "parse")
                 self.assertTrue(result["ok"], result)
                 self.assertEqual(result["ast"], case["ast"])
+
+    def test_binary_sequences(self):
+        """Check all binary sequences against an independent precedence-climbing parser."""
+        ordinary = {"=>": "->", "rU": "U", "rR": "R", "&": "&", "|": "|"}
+
+        def rename(tree):
+            if isinstance(tree, str):
+                return tree
+            op, left, right = tree
+            return ordinary[op], rename(left), rename(right)
+
+        def records(sources, mode):
+            run = subprocess.run([DRIVER, mode], input="\n".join(sources) + "\n", text=True,
+                                 capture_output=True, check=True, timeout=30)
+            return map(json.loads, run.stdout.splitlines())
+
+        # Distinct operands expose accidental permutations as well as regrouping.
+        sources = ["a" + "".join(f" {op} {atom}" for op, atom in zip(ops, "bcdefg"))
+                   for length in range(1, 7) for ops in itertools.product(ordinary, repeat=length)]
+        assumptions = [" ".join(ordinary.get(t, t) for t in s.split()) for s in sources]
+        robust = records(sources, "parse-rltl-lines")
+        classical = records(assumptions, "parse-ltl-lines")
+        counts = {"accepted": 0, "rejected": 0}
+        for source, r, l in zip(sources, robust, classical, strict=True):
+            with self.subTest(source=source):
+                try:
+                    current = parse(source)
+                except ValueError:
+                    for record in (r, l):
+                        self.assertEqual(record["error"]["code"], "syntax_error")
+                        self.assertIn("chained temporal", record["error"]["message"])
+                    counts["rejected"] += 1
+                    continue
+                self.assertEqual(freeze(r["ast"]), current)
+                self.assertEqual(freeze(l["ast"]), rename(current))
+                counts["accepted"] += 1
+        self.assertEqual(counts, {"accepted": 10046, "rejected": 9484})
+        print("Binary sequences per language", counts)
 
     def test_invalid_input_returns_structured_diagnostics(self):
         rejected = fixture("parser_cases.json")["reject"] + ["p\x00", "p\v", "π", "rU p", "rR", "rF"]
