@@ -27,7 +27,7 @@ The roots represent bits `b1` through `b4`, strongest to weakest. Translation
 supports all [operators](semantics.md#translation-rules), including nested
 implications, without fragment-specific optimizations. The
 [grammar](semantics.md#input-grammar) defines identifiers,
-precedence, and associativity; numeric truth constants are unsupported.
+precedence, and associativity. Numeric truth constants are unsupported.
 
 Each LTL node has an operator, an atom name, and up to two children. Atoms have
 names and no children; unary operators use the left child, binary operators both.
@@ -54,8 +54,9 @@ a tab counts as one byte.
 
 `TranslationLimits` sets budgets for input bytes (default 1 MiB), parsed nodes
 (100,000), and unique LTL nodes (1,000,000). Applications can lower these budgets.
-Syntactic nesting and AST height are capped at 256, protecting recursive parsing,
-traversal, and destruction, including left-associated chains. Allocation failures
+Prefix and parenthesis nesting and AST height are each capped at 256,
+counting the final atom. Binary chains use an explicit operator stack.
+Their resulting trees must satisfy the same height limit. Allocation failures
 such as `std::bad_alloc` propagate as exceptions. A call returns either a complete
 `Translation` or a `Diagnostic`.
 

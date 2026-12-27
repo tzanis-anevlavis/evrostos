@@ -63,6 +63,25 @@ std::string_view name(evrostos::detail::RltlOperator op) {
     throw std::logic_error("unknown rLTL operator");
 }
 
+std::string_view name(evrostos::detail::AssumptionOperator op) {
+    using evrostos::detail::AssumptionOperator;
+    switch (op) {
+    case AssumptionOperator::atom: return "atom";
+    case AssumptionOperator::truth: return "true";
+    case AssumptionOperator::falsity: return "false";
+    case AssumptionOperator::negation: return "!";
+    case AssumptionOperator::conjunction: return "&";
+    case AssumptionOperator::disjunction: return "|";
+    case AssumptionOperator::implication: return "->";
+    case AssumptionOperator::next: return "X";
+    case AssumptionOperator::eventually: return "F";
+    case AssumptionOperator::always: return "G";
+    case AssumptionOperator::until: return "U";
+    case AssumptionOperator::release: return "R";
+    }
+    throw std::logic_error("unknown assumption operator");
+}
+
 std::string_view name(evrostos::DiagnosticCode code) {
     switch (code) {
     case evrostos::DiagnosticCode::syntax_error: return "syntax_error";
@@ -82,20 +101,42 @@ void error_json(const evrostos::Diagnostic& error) {
               << ",\"column\":" << error.column << "}}\n";
 }
 
-void rltl_json(const evrostos::detail::SharedPtrRltlNode& node) {
-    if (node->op == evrostos::detail::RltlOperator::atom) {
+template<class Node>
+void source_json(const std::shared_ptr<const Node>& node) {
+    if (node->op == decltype(Node::op)::atom) {
         quoted(std::cout, node->atom);
         return;
     }
     std::cout << '[';
     quoted(std::cout, name(node->op));
-    std::cout << ',';
-    rltl_json(node->left);
+    // Boolean constants are nullary, distinct from robust atoms named true or false.
+    if (node->left != nullptr) {
+        std::cout << ',';
+        source_json(node->left);
+    }
     if (node->right) {
         std::cout << ',';
-        rltl_json(node->right);
+        source_json(node->right);
     }
     std::cout << ']';
+}
+
+// Emit one parsed tree or diagnostic per input, including invalid chains.
+void parse_record(std::string_view source, bool ordinary) {
+    try {
+        const auto write = [](const auto& tree) {
+            std::cout << "{\"ok\":true,\"ast\":";
+            source_json(tree);
+            std::cout << "}\n";
+        };
+        if (ordinary) {
+            write(evrostos::detail::parse_assumption(source, {}));
+        } else {
+            write(evrostos::detail::parse(source, {}));
+        }
+    } catch (const evrostos::detail::Failure& failure) {
+        error_json(failure.diagnostic);
+    }
 }
 
 class DagJson {
@@ -199,7 +240,7 @@ void translate_record(std::string_view source, const evrostos::TranslationLimits
     const auto parsed_at = Clock::now();
     const auto result = evrostos::detail::translate(parsed, source, limits);
     const auto translated_at = Clock::now();
-    rltl_json(parsed);
+    source_json(parsed);
     std::cout << '\n';
     DagJson{}.write(result);
     const auto written_at = Clock::now();
@@ -218,14 +259,18 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::string_view mode = argv[1];
-    if (mode == "batch") {
+    if ((mode == "batch") || (mode == "parse-rltl-lines") || (mode == "parse-ltl-lines")) {
         std::ios::sync_with_stdio(false);
         std::cin.tie(nullptr);
         const evrostos::TranslationLimits limits;
         std::string source;
         try {
             while (std::getline(std::cin, source)) {
-                translate_record(source, limits);
+                if (mode == "batch") {
+                    translate_record(source, limits);
+                } else {
+                    parse_record(source, mode == "parse-ltl-lines");
+                }
             }
         } catch (const evrostos::detail::Failure& failure) {
             error_json(failure.diagnostic);
@@ -248,14 +293,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (mode == "parse") {
-        try {
-            const auto ast = evrostos::detail::parse(input, limits);
-            std::cout << "{\"ok\":true,\"ast\":";
-            rltl_json(ast);
-            std::cout << "}\n";
-        } catch (const evrostos::detail::Failure& failure) {
-            error_json(failure.diagnostic);
-        }
+        parse_record(input, false);
     } else {
         const auto result = evrostos::Evrostos{}.translate(input);
         if (const auto* error = std::get_if<evrostos::Diagnostic>(&result)) {

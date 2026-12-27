@@ -1,19 +1,26 @@
 {
   "schema_version": 1,
-  "profile": "legacy-compatible",
-  "status": "Expectations from LTLParser.jj; executed against C++ by cpp_integration.py and against both Java and C++ by the optional java_differential.py suite.",
+  "profile": "shared-precedence",
+  "status": "Expected rLTL trees under the shared precedence rules. The optional Java comparison checks the archived grammar separately.",
   "accept": [
     {"source": "p", "ast": "p"},
     {"source": "GFReady2", "ast": "GFReady2"},
     {"source": "rGp", "ast": "rGp"},
     {"source": "rG p", "ast": ["rG", "p"]},
-    {"source": "p & q => r", "ast": ["&", "p", ["=>", "q", "r"]]},
-    {"source": "p => q => r", "ast": ["=>", ["=>", "p", "q"], "r"]},
+    {"source": "p & (q => r)", "ast": ["&", "p", ["=>", "q", "r"]]},
+    {"source": "(p => q) => r", "ast": ["=>", ["=>", "p", "q"], "r"]},
     {"source": "p | q & r", "ast": ["|", "p", ["&", "q", "r"]]},
-    {"source": "p rU q rR r", "ast": ["rR", ["rU", "p", "q"], "r"]},
+    {"source": "(p rU q) rR r", "ast": ["rR", ["rU", "p", "q"], "r"]},
     {"source": "p => q rU r", "ast": ["=>", "p", ["rU", "q", "r"]]},
+    {"source": "p & q => r", "ast": ["=>", ["&", "p", "q"], "r"]},
+    {"source": "p => q => r", "ast": ["=>", "p", ["=>", "q", "r"]]},
+    {"source": "p | q => r & s", "ast": ["=>", ["|", "p", "q"], ["&", "r", "s"]]},
+    {"source": "p rU (q rR r)", "ast": ["rU", "p", ["rR", "q", "r"]]},
+    {"source": "rG (p & q => rF r)", "ast": ["rG", ["=>", ["&", "p", "q"], ["rF", "r"]]]},
+    {"source": "p => q & r => s", "ast": ["=>", "p", ["=>", ["&", "q", "r"], "s"]]},
     {"source": "!rX rF rG p", "ast": ["!", ["rX", ["rF", ["rG", "p"]]]]},
     {"source": " ( p & q ) => r\r\n\t", "ast": ["=>", ["&", "p", "q"], "r"]}
   ],
-  "reject": ["", " ", "0000", "0001", "0011", "0111", "1111", "p_q", "m.p", "p[0]", "p=5", "p q", "p && q", "p || q", "p -> q", "p <=> q", "rG", "p =>", "(p", "p)", "()", "p;", "p # comment"]
+  "reject": ["", " ", "0000", "0001", "0011", "0111", "1111", "p_q", "m.p", "p[0]", "p=5", "p q", "p && q", "p || q", "p -> q", "p <=> q", "rG", "p =>", "(p", "p)", "()", "p;", "p # comment",
+             "p rU q rU r", "p rU q rR r", "p rR q rU r", "p rR q rR r"]
 }

@@ -9,7 +9,8 @@ import subprocess
 import time
 
 from java_differential import traces
-from lean_corpus import corpus, parse
+from lean_corpus import corpus
+from source_parser import parse
 from reference import Lasso, evaluate_ltl, freeze
 from test_semantics import fixture
 

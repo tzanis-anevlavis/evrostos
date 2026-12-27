@@ -10,11 +10,12 @@ The main advantages of rLTL are:
 2. as a 5-valued logic, it provides insight to the degree that a specifications is violated, e.g.,
 finitely many times, infinitely many times, or at every step.
 
-Evrostos works off-the-shelf with the LTL model-checker of your preference to effortlessly
-bridge the gap between LTL and rLTL model-checking (currently NuSMV and SPIN are supported).
-One has to only rewrite a classical LTL formula into its rLTL counterpart, which is simply obtained
-by replacing the temporal operators with their robust counterparts, e.g., the always operator `G`
-with the robust always operator `rG`.
+Evrostos effortlessly bridges the gap between LTL and rLTL. The rLTL counterpart of any LTL formula is
+simply obtained by replacing the temporal operators with their robust counterparts.For example, the LTL
+requirement `G (request -> F grant)` has the robust counterpart `rG (request => rF grant)`.
+Corresponding operators have the same grouping in both languages.
+
+Evrostos checks rLTL queries with NuSMV or SPIN.
 
 ## Build and verify on macOS
 

@@ -15,7 +15,7 @@ FetchContent_Declare(googletest
     URL_HASH SHA256=6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(core_test core_test.cpp)
+add_executable(core_test core_test.cpp parser_test.cpp)
 target_link_libraries(core_test PRIVATE evrostos::core Threads::Threads GTest::gtest_main)
 evrostos_compile_options(core_test)
 include(GoogleTest)
